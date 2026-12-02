@@ -356,8 +356,8 @@ ACTION_TIPS.update(
         "vrai score et la preuve « Relié par vous ». Aucun fichier n'est déplacé.",
         "sets.ranger": "Déplace (sans copie) les SET choisis à côté du robot qui leur est relié "
         "(association acceptée) : dans le dossier du robot, ou dans un nouveau dossier au nom du "
-        "robot où le robot va aussi. Liste complète avant confirmation ; rien n'est jamais écrasé ; "
-        "un fichier modifié depuis l'analyse n'est pas déplacé.",
+        "robot où le robot va aussi. Liste complète avant confirmation ; rien n'est jamais "
+        "écrasé ; un fichier modifié depuis l'analyse n'est pas déplacé.",
         "sets.annuler_rangement": "Remet à leur place d'origine les fichiers du dernier rangement, "
         "et retire le dossier créé s'il est resté vide.",
         "sources_mq.corbeille": _CORBEILLE.format(what="fichiers sources"),
