@@ -71,7 +71,7 @@ def test_classement_accelere_identique_au_calcul_complet() -> None:
     rng = random.Random(2026)
     for _ in range(1500):
         robots = [_random_robot(rng, i + 1) for i in range(rng.randint(1, 25))]
-        params = {
+        params: dict[str, tuple[str, str | None, str]] = {
             p: (v, v, "x")
             for p in rng.sample(PARAMS, rng.randint(0, 10))
             for v in [rng.choice(["1", "0.5", "true", "x"])]
