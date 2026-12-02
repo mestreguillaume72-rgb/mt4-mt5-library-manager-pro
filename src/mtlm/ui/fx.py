@@ -21,7 +21,15 @@ import math
 import random
 from typing import Any
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import (
+    QEasingCurve,
+    QObject,
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -31,7 +39,12 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QGraphicsDropShadowEffect, QWidget
+from PySide6.QtWidgets import (
+    QGraphicsDropShadowEffect,
+    QLabel,
+    QProgressBar,
+    QWidget,
+)
 
 GOLD = QColor("#E9C46A")
 GOLD_LIGHT = QColor("#F7DC8F")
@@ -389,6 +402,8 @@ class Skyline(QWidget):
             beam.setColorAt(1.0, QColor(46, 230, 255, 0))
             p.setPen(QPen(beam, 2.0))
             p.drawLine(top, tip)
+        if live:
+            self._sky_show(p, t, w, base, towers[5])
         # Reflet dans l'eau : les tours inversées, de plus en plus effacées, qui ondulent.
         p.save()
         p.setClipRect(QRectF(0, base, w, h - base))
@@ -418,6 +433,64 @@ class Skyline(QWidget):
         p.drawLine(QPointF(0, base), QPointF(w, base))
         p.end()
 
+    @staticmethod
+    def _sky_show(
+        p: QPainter, t: float, w: float, base: float, spire: tuple[float, float, float, Any]
+    ) -> None:
+        """2.1 : taxis volants, anneau de lumière qui monte la grande tour, feu d'artifice."""
+        p.setPen(Qt.PenStyle.NoPen)
+        # Taxis volants : petits points lumineux suivis d'une traînée, à deux altitudes.
+        for lane, (speed, height, color) in enumerate(
+            ((0.06, 0.30, NEON), (-0.045, 0.45, GOLD_LIGHT), (0.035, 0.18, QColor("#FF4D6D")))
+        ):
+            u = (t * speed + lane * 0.37) % 1.0
+            x = u * (w + 40) - 20 if speed > 0 else w + 20 - u * (w + 40)
+            y = base * height + math.sin(t * 0.8 + lane) * 2
+            trail = QLinearGradient(x, y, x - 18 if speed > 0 else x + 18, y)
+            head = QColor(color)
+            head.setAlpha(200)
+            tail = QColor(color)
+            tail.setAlpha(0)
+            trail.setColorAt(0.0, head)
+            trail.setColorAt(1.0, tail)
+            left = min(x, x - 18 if speed > 0 else x + 18)
+            p.fillRect(QRectF(left, y - 0.6, 18, 1.2), trail)
+            p.setBrush(QColor(255, 255, 255, 220))
+            p.drawEllipse(QPointF(x, y), 1.1, 1.1)
+        # Anneau de lumière qui monte le long de la grande tour, toutes les 6 s.
+        spire_x, spire_w, spire_h, spire_path = spire
+        rise = (t % 6.0) / 2.2
+        if rise < 1.0:
+            y = base - rise * spire_h
+            band = QLinearGradient(0, y - 6, 0, y + 6)
+            band.setColorAt(0.0, QColor(247, 220, 143, 0))
+            band.setColorAt(0.5, QColor(247, 220, 143, int(200 * (1.0 - rise * 0.6))))
+            band.setColorAt(1.0, QColor(247, 220, 143, 0))
+            p.save()
+            p.setClipPath(spire_path)
+            p.fillRect(QRectF(spire_x, y - 6, spire_w, 12), band)
+            p.restore()
+        # Feu d'artifice doré, de temps en temps (toutes les 23 s, pendant 2,4 s).
+        cycle, local = divmod(t, 23.0)
+        if local < 2.4:
+            rng = random.Random(int(cycle))  # noqa: S311 (décor)
+            centre = QPointF(w * rng.uniform(0.2, 0.8), base * rng.uniform(0.15, 0.35))
+            grow = min(1.0, local / 0.9)
+            alpha = max(0.0, 1.0 - local / 2.4)
+            colors = (GOLD_LIGHT, NEON, GOLD)
+            for k in range(18):
+                angle = k * math.tau / 18 + cycle
+                reach = (10 + rng.uniform(0, 6)) * grow
+                drop = local * local * 2.0  # les étincelles retombent
+                spark = QPointF(
+                    centre.x() + math.cos(angle) * reach,
+                    centre.y() + math.sin(angle) * reach + drop,
+                )
+                color = QColor(colors[k % 3])
+                color.setAlpha(int(230 * alpha))
+                p.setBrush(color)
+                p.drawEllipse(spark, 1.1, 1.1)
+
 
 class NeonLine(QWidget):
     """Fine ligne or → cyan sous un titre ; un reflet lumineux la parcourt."""
@@ -444,4 +517,220 @@ class NeonLine(QWidget):
             shine.setColorAt(0.5, QColor(255, 246, 224, 230))
             shine.setColorAt(1.0, QColor(255, 246, 224, 0))
             p.fillRect(QRectF(x - 60, 0, 120, h), shine)
+        p.end()
+
+
+# --- 2.1 : plus d'or, plus de néon ------------------------------------------------------------
+COUNT_MS = 650  # durée du défilement d'un chiffre
+
+
+class CountLabel(QLabel):
+    """Chiffre qui défile jusqu'à sa nouvelle valeur (« 0 → 12 480 »). :meth:`text` rend
+    toujours la valeur finale ; seul l'affichage défile, pendant moins d'une seconde."""
+
+    def __init__(self, text: str = "") -> None:
+        super().__init__(text)
+        self._final = text
+        self._start = 0
+        self._target = 0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(COUNT_MS)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.valueChanged.connect(self._show)
+
+    def text(self) -> str:
+        return self._final
+
+    def setText(self, text: str) -> None:
+        previous, self._final = self._final, text
+        # Depuis « — » (pas encore de valeur), le chiffre part de 0 ; vers un texte qui
+        # n'est pas un nombre, il est affiché tel quel.
+        old = 0 if previous in ("", "—") else _as_number(previous)
+        new = _as_number(text)
+        self._anim.stop()
+        if (
+            old is None
+            or new is None
+            or old == new
+            or not animations_enabled()
+            or not self.isVisible()
+        ):
+            super().setText(text)
+            return
+        self._start, self._target = old, new
+        self._anim.start()
+
+    def _show(self, progress: Any) -> None:
+        if float(progress) >= 1.0:
+            super().setText(self._final)
+            return
+        value = round(self._start + (self._target - self._start) * float(progress))
+        super().setText(f"{value:,}".replace(",", " "))
+
+
+def _as_number(text: str) -> int | None:
+    digits = text.replace(" ", "").replace(" ", "")
+    return int(digits) if digits.isdigit() else None
+
+
+class HoloLogo(QWidget):
+    """Logo « hologramme » : l'icône, deux anneaux or et néon qui tournent, un point qui
+    orbite. Très petit : ne coûte presque rien."""
+
+    def __init__(self, pixmap: QPixmap, size: int = 48) -> None:
+        super().__init__()
+        self._pixmap = pixmap
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        Animator.get().register(self)
+
+    def paintEvent(self, _event: Any) -> None:
+        t = Animator.get().t if Animator.get().enabled else 0.6
+        w = float(self.width())
+        c = QPointF(w / 2, w / 2)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        halo = QRadialGradient(c, w / 2)
+        halo.setColorAt(0.0, QColor(233, 196, 106, 60))
+        halo.setColorAt(1.0, QColor(233, 196, 106, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, w / 2, w / 2)
+        icon = w * 0.62
+        p.drawPixmap(
+            QRectF(c.x() - icon / 2, c.y() - icon / 2, icon, icon),
+            self._pixmap,
+            QRectF(self._pixmap.rect()),
+        )
+        ring = QRectF(2, 2, w - 4, w - 4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(233, 196, 106, 210), 1.6))
+        p.drawArc(ring, int(-t * 90 * 16) % 5760, 110 * 16)
+        p.drawArc(ring, int(-t * 90 * 16 + 180 * 16) % 5760, 50 * 16)
+        inner = QRectF(5.5, 5.5, w - 11, w - 11)
+        p.setPen(QPen(QColor(46, 230, 255, 170), 1.0))
+        p.drawArc(inner, int(t * 140 * 16) % 5760, 80 * 16)
+        p.drawArc(inner, int(t * 140 * 16 + 180 * 16) % 5760, 30 * 16)
+        angle = t * 1.7
+        dot = QPointF(c.x() + math.cos(angle) * (w / 2 - 2), c.y() + math.sin(angle) * (w / 2 - 2))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(247, 220, 143, 240))
+        p.drawEllipse(dot, 1.8, 1.8)
+        p.end()
+
+
+class EnergyBar(QProgressBar):
+    """Barre de progression « énergie » : piste sombre, remplissage or → néon et une
+    impulsion lumineuse qui la parcourt. En attente (sans total connu), un faisceau
+    va et vient. Animée seulement quand elle est visible."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("energy")
+        self.setTextVisible(False)
+        self.setMinimumHeight(12)
+        Animator.get().register(self)
+
+    def wants_frame(self, _t: float) -> bool:
+        """Animée seulement pendant un travail (en attente, ou entre le début et la fin)."""
+        return self.maximum() == self.minimum() or self.minimum() < self.value() < self.maximum()
+
+    def paintEvent(self, _event: Any) -> None:
+        t = Animator.get().t if Animator.get().enabled else 0.0
+        w, h = float(self.width()), float(self.height())
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(0.5, 0.5, w - 1, h - 1)
+        radius = h / 2
+        p.setPen(QPen(QColor(233, 196, 106, 70), 1.0))
+        p.setBrush(QColor(10, 15, 28, 230))
+        p.drawRoundedRect(track, radius, radius)
+        clip = QPainterPath()
+        clip.addRoundedRect(track, radius, radius)
+        p.setClipPath(clip)
+        p.setPen(Qt.PenStyle.NoPen)
+        span = self.maximum() - self.minimum()
+        if span > 0:
+            done = (self.value() - self.minimum()) / span
+            fill = QRectF(0, 0, w * max(0.0, min(1.0, done)), h)
+            left, right = 0.0, max(1.0, fill.width())
+        else:  # en attente : faisceau qui va et vient
+            centre = (0.5 + 0.5 * math.sin(t * 1.8)) * w
+            left, right = centre - w * 0.18, centre + w * 0.18
+            fill = QRectF(left, 0, right - left, h)
+        energy = QLinearGradient(left, 0, right, 0)
+        energy.setColorAt(0.0, QColor(184, 134, 43, 230))
+        energy.setColorAt(0.6, QColor(233, 196, 106, 240))
+        energy.setColorAt(1.0, QColor(46, 230, 255, 240))
+        p.setBrush(energy)
+        p.drawRoundedRect(fill, radius, radius)
+        if Animator.get().enabled and fill.width() > 4:
+            x = fill.left() + ((t * 0.6) % 1.0) * fill.width()
+            pulse = QLinearGradient(x - 40, 0, x + 40, 0)
+            pulse.setColorAt(0.0, QColor(255, 255, 255, 0))
+            pulse.setColorAt(0.5, QColor(255, 250, 230, 170))
+            pulse.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(fill.intersected(QRectF(x - 40, 0, 80, h)), pulse)
+        p.end()
+
+
+class Reveal(QWidget):
+    """Transition entre deux écrans (2.1) : un voile de nuit se lève pendant qu'une ligne
+    néon balaie l'écran de haut en bas. Posé par-dessus la pile des écrans, il ne capte pas
+    la souris et disparaît à la fin (aucun coût ensuite)."""
+
+    def __init__(self, over: QWidget, duration: int = 280) -> None:
+        super().__init__(over)
+        self._over = over
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._progress = 1.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(duration)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._step)
+        self._anim.finished.connect(self.hide)
+        over.installEventFilter(self)
+        self.hide()
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if event.type() == event.Type.Resize:
+            self.setGeometry(watched.rect())
+        return False
+
+    def play(self) -> None:
+        if not animations_enabled() or not self._over.isVisible():
+            return
+        self.setGeometry(self._over.rect())
+        self._progress = 0.0
+        self.raise_()
+        self.show()
+        self._anim.stop()
+        self._anim.start()
+
+    def _step(self, value: Any) -> None:
+        self._progress = float(value)
+        self.update()
+
+    def paintEvent(self, _event: Any) -> None:
+        w, h = float(self.width()), float(self.height())
+        k = self._progress
+        p = QPainter(self)
+        veil = QColor(NIGHT)
+        veil.setAlpha(int(200 * (1.0 - k)))
+        p.fillRect(QRectF(0, 0, w, h), veil)
+        y = k * h
+        band = QLinearGradient(0, y - 26, 0, y + 2)
+        band.setColorAt(0.0, QColor(46, 230, 255, 0))
+        band.setColorAt(1.0, QColor(46, 230, 255, int(110 * (1.0 - k))))
+        p.fillRect(QRectF(0, y - 26, w, 28), band)
+        line = QLinearGradient(0, 0, w, 0)
+        line.setColorAt(0.0, QColor(233, 196, 106, 0))
+        line.setColorAt(0.5, QColor(247, 220, 143, int(230 * (1.0 - k))))
+        line.setColorAt(1.0, QColor(46, 230, 255, 0))
+        p.fillRect(QRectF(0, y, w, 1.5), line)
         p.end()

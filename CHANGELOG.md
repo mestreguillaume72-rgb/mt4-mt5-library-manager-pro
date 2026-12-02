@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.1.0] — Analyse sur tous les cœurs, et encore plus d'or et de néon
+
+### Plus rapide (résultats identiques)
+- **L'analyse utilise maintenant plusieurs cœurs du processeur** (un par cœur, moins un
+  laissé à l'interface) pour les empreintes, la lecture des robots MQ4/MQ5 et les
+  associations. La base reste écrite par un seul processus, dans le même ordre : le résultat
+  est identique, vérifié table par table. Si les processus de calcul ne peuvent pas
+  démarrer, l'analyse continue sur un seul cœur, sans rien perdre.
+- **Empreintes** : sur des milliers de petits fichiers, le calcul en plusieurs fils était
+  ralenti par un verrou interne de Python (environ 15 fois plus lent qu'un seul fil). Les
+  petits fichiers sont maintenant lus par des processus séparés ; les gros fichiers gardent
+  la pause possible au milieu de leur lecture.
+- **Associations** : le score exact est calculé sans fabriquer les explications, qui ne sont
+  préparées que pour les robots retenus ; la comparaison des noms passe d'abord par un
+  majorant rapide, et seules les paires qui peuvent encore compter sont comparées en entier.
+- **Copies identiques d'un robot** : relues et vérifiées contre leur empreinte, mais
+  analysées une seule fois.
+- Écritures dans la base groupées, et moins de synchronisations disque pendant l'analyse
+  (la base reste toujours cohérente ; les actions sur vos fichiers gardent la
+  synchronisation complète).
+- Mesuré sur une bibliothèque de test de 150 000 fichiers (4 cœurs) : analyse complète
+  **2 min 23 → 53 s** ; associations 41 s → 11 s ; empreintes 44 s → 7 s ; reconnaissance
+  29 s → 12 s.
+
+### Design
+- **Chiffres de l'accueil qui défilent** jusqu'à leur valeur.
+- **Logo « hologramme »** : anneaux or et néon qui tournent autour de l'icône.
+- **Barre de progression « énergie »** or → néon, avec une impulsion lumineuse (animée
+  seulement pendant un travail).
+- **Transition entre les écrans** : un voile de nuit se lève sous une ligne néon.
+- Au-dessus des tours : **taxis volants**, anneau de lumière qui monte la grande tour et
+  **feu d'artifice doré** de temps en temps.
+- Bordures des cartes en dégradé or → néon, menu sélectionné plus lumineux.
+- Tout s'arrête avec le réglage « Animations » des Paramètres.
+
+### Vérifié
+- Nouveaux tests : analyse complète sur 1 et sur 3 processus, bases identiques ; classement
+  des associations identique en parallèle ; repli sur un cœur ; auto-diagnostic de
+  l'application installée : il vérifie aussi que les processus de calcul démarrent (Mac
+  Intel, Mac Apple Silicon, Windows).
+
 ## [2.0.0] — Design « Dubaï 2050 » et re-test complet
 
 ### Nouveau

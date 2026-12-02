@@ -17,8 +17,9 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
+from itertools import combinations
 
 from mtlm import ENGINE_VERSION
 from mtlm.app.jobs import JobStore
@@ -275,13 +276,12 @@ class DuplicateService:
         for content_id, values in sketches.items():
             for value in values:
                 index[value].append(content_id)
-        shared: dict[tuple[int, int], int] = defaultdict(int)
+        shared: Counter[tuple[int, int]] = Counter()
         for contents in index.values():
             if len(contents) > 200:  # fragment omniprésent (ex. modèle commun) : non discriminant
                 continue
-            for i, a in enumerate(contents):
-                for b in contents[i + 1 :]:
-                    shared[(min(a, b), max(a, b))] += 1
+            if len(contents) > 1:  # paires (petit, grand), comptées en C (2.1)
+                shared.update(combinations(sorted(contents), 2))
         for (a, b), count in shared.items():
             if count < MIN_SHARED or (a, b) in equal_pairs:
                 continue

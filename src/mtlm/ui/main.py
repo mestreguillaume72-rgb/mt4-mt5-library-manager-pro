@@ -182,10 +182,17 @@ def autotest(source: Path, report: Path | None = None) -> int:
         qt_app.processEvents()
         for key in pages:
             window.navigate(key)
-        files = int(window.pages["tableau"].values["files"].text())
+        files = int(window.pages["tableau"].values["files"].text().replace(" ", "") or 0)
         log = window.pages["analyse"].log.toPlainText()
         window.app.ctx.close()
         close_logs()
+    from mtlm.core.parallel import process_count, self_test
+
+    trace(tr("calcul sur plusieurs cœurs : vérification"))
+    problem = self_test()  # 2.1 : les processus de calcul démarrent dans l'application
+    if problem is not None:
+        dialogs.errors.append(problem)
+    log += "\n" + tr("Calcul parallèle : {count} processus", count=process_count())
     ok = len(pages) == len(PAGES) and files > 0 and not dialogs.errors and log.count("✔") == 8
     lines = [
         tr(

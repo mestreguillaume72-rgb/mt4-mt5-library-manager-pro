@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -42,7 +41,7 @@ from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
 from mtlm.core.i18n import tr
 from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
-from mtlm.ui.fx import NeonLine
+from mtlm.ui.fx import CountLabel, EnergyBar, NeonLine
 from mtlm.ui.theme import glow
 from mtlm.ui.window import MainWindow, UiApp
 
@@ -484,7 +483,7 @@ class DashboardPage(Page):
         progress_box = QVBoxLayout(self.progress_card)
         progress_box.setContentsMargins(18, 12, 18, 12)
         self.progress_text = QLabel("")
-        self.progress = QProgressBar()
+        self.progress = EnergyBar()
         self.progress.setRange(0, 0)
         progress_row = QHBoxLayout()
         progress_row.addWidget(self.progress, 1)
@@ -527,7 +526,7 @@ class DashboardPage(Page):
             box.setSpacing(6)
             caption = QLabel(label)
             caption.setObjectName("cardTitle")
-            value = QLabel("—")
+            value = CountLabel("—")  # 2.1 : le chiffre défile jusqu'à sa valeur
             value.setObjectName("cardValue")
             value.setAccessibleName(label)
             go = self.btn(
@@ -994,7 +993,7 @@ class AnalysisPage(Page):
                 tr("Arrête à un point sûr : aucun état incohérent."),
             ),
         )
-        self.progress = QProgressBar()
+        self.progress = EnergyBar()
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         self.current = QLabel(tr("Aucune analyse en cours."))

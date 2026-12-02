@@ -31,10 +31,11 @@ from mtlm.fs.reader import ReadOnlyFile
 from mtlm.matching.associations import (
     METHOD_VERSION,
     Candidate,
-    CandidateIndex,
     RobotInfo,
     SetInfo,
     enrich_inputs,
+    evidence_detail_json,
+    rank_all,
 )
 from mtlm.matching.together import creation_batches
 from mtlm.metatrader.encoding import decode_text
@@ -412,19 +413,22 @@ class AssociationService:
         summary = AssociationSummary(
             job_id=job_id, state="running", sets=len(sets), robots=len(robots)
         )
-        index = CandidateIndex(robots)
         levels: dict[str, int] = defaultdict(int)
-        for start in range(0, len(sets), 200):
-            ctl.checkpoint()
-            with transaction(self._conn):
-                for set_info in sets[start : start + 200]:
-                    ranked = index.rank(set_info)
-                    summary.decisions_kept += self._save(set_info, ranked)
-                    if not ranked:
-                        summary.orphans += 1
-                    for candidate in ranked:
-                        levels[candidate.level] += 1
-                        summary.associations += 1
+        # Classement sur plusieurs cœurs (2.1) ; enregistrement ici, dans l'ordre, par lots.
+        blocks = rank_all(sets, robots)
+        try:
+            for block, ranked_block in blocks:
+                ctl.checkpoint()
+                with transaction(self._conn):
+                    for set_info, ranked in zip(block, ranked_block, strict=True):
+                        summary.decisions_kept += self._save(set_info, ranked)
+                        if not ranked:
+                            summary.orphans += 1
+                        for candidate in ranked:
+                            levels[candidate.level] += 1
+                            summary.associations += 1
+        finally:
+            blocks.close()
         summary.by_level = dict(levels)
         summary.state = "completed"
         self._jobs.finish(job_id, "completed", asdict(summary))
@@ -478,15 +482,13 @@ class AssociationService:
                 "INSERT INTO association_evidence(association_id, kind, weight, value, polarity,"
                 " detail_json) VALUES (?, ?, ?, ?, ?, ?)",
                 [
-                    (
-                        association_id,
-                        e.kind,
-                        e.weight,
-                        e.value,
-                        e.polarity,
-                        json.dumps(e.detail, ensure_ascii=False, sort_keys=True),
+                    (association_id, e.kind, e.weight, e.value, e.polarity, detail)
+                    for e, detail in zip(
+                        candidate.evidence,
+                        candidate.evidence_json
+                        or [evidence_detail_json(e) for e in candidate.evidence],
+                        strict=True,
                     )
-                    for e in candidate.evidence
                 ],
             )
         return kept_decisions

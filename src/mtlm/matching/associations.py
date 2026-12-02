@@ -26,10 +26,15 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import heapq
+import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 
+from mtlm.core.parallel import chunked, ordered_map
 from mtlm.matching.names import logical_key
 
 METHOD_VERSION = "associations-v3"
@@ -93,8 +98,11 @@ class Candidate:
     level: str
     evidence: list[Evidence] = field(default_factory=list)
     coverage: float = 0.0
+    #: Détails des preuves déjà mis en JSON (préparés par le processus de calcul, 2.1).
+    evidence_json: list[str] | None = None
 
 
+@lru_cache(maxsize=65536)
 def value_fits_type(mql_type: str, raw: str, normalized: str | None) -> bool:
     t = mql_type.lower()
     value = (normalized if normalized is not None else raw).strip()
@@ -111,6 +119,7 @@ def value_fits_type(mql_type: str, raw: str, normalized: str | None) -> bool:
     return True  # string, color, datetime, types énumérés de l'utilisateur : tout est lisible
 
 
+@lru_cache(maxsize=65536)
 def normalize_default(mql_type: str, default: str | None) -> str | None:
     if default is None:
         return None
@@ -129,56 +138,138 @@ def normalize_default(mql_type: str, default: str | None) -> str | None:
 
 
 def name_similarity(robot_name: str, set_name: str) -> float:
-    r, s = logical_key(robot_name), logical_key(set_name)
+    return _key_similarity(logical_key(robot_name), logical_key(set_name))
+
+
+@lru_cache(maxsize=65536)
+def _top_folder(directory: str) -> tuple[str, str]:
+    top = directory.split("/")[0]
+    return top, top.casefold()
+
+
+def location_score(robot: RobotInfo, set_info: SetInfo) -> tuple[float, str]:
+    if robot.root_id != set_info.root_id:
+        return 0.0, "sources différentes"
+    if robot.directory == set_info.directory:
+        return 1.0, "même dossier"
+    robot_top, robot_folded = _top_folder(robot.directory)
+    if robot_folded and robot_folded == _top_folder(set_info.directory)[1]:
+        return 0.5, f"même arborescence « {robot_top} »"
+    return 0.2, "même source"
+
+
+def _name_ratio(r_key: str, s_key: str) -> float:
+    """Similarité de deux clés de noms (déjà normalisées), mémorisée : une même paire de noms
+    revient des milliers de fois sur une grande bibliothèque (2.1)."""
+    pair = (r_key, s_key)
+    value = _RATIO_CACHE.get(pair)
+    if value is None:
+        if len(_RATIO_CACHE) > _RATIO_CACHE_MAX:
+            _RATIO_CACHE.clear()
+        value = _RATIO_CACHE[pair] = difflib.SequenceMatcher(None, r_key, s_key).ratio()
+    return value
+
+
+_RATIO_CACHE: dict[tuple[str, str], float] = {}
+_RATIO_CACHE_MAX = 2_000_000
+
+
+def _letters(key: str) -> Counter[str]:
+    value = _LETTERS_CACHE.get(key)
+    if value is None:
+        if len(_LETTERS_CACHE) > _RATIO_CACHE_MAX:
+            _LETTERS_CACHE.clear()
+        value = _LETTERS_CACHE[key] = Counter(key)
+    return value
+
+
+_LETTERS_CACHE: dict[str, Counter[str]] = {}
+
+
+def _ratio_bound(r_key: str, s_key: str) -> float:
+    """Majorant **sûr** du ratio de difflib (comme ``quick_ratio`` : lettres communes, sans
+    tenir compte de l'ordre), bien moins coûteux que le ratio lui-même."""
+    common = sum((_letters(r_key) & _letters(s_key)).values())
+    return 2.0 * common / (len(r_key) + len(s_key))
+
+
+def _key_similarity(r: str, s: str, bound_only: bool = False) -> float:
     if not r or not s:
         return 0.0
     if s == r or s.startswith(r) or r.startswith(s):
         return 1.0
     if r in s:
         return 0.85
-    return difflib.SequenceMatcher(None, r, s).ratio() * 0.8
-
-
-def location_score(robot: RobotInfo, set_info: SetInfo) -> tuple[float, str]:
-    if robot.root_id == set_info.root_id and robot.directory == set_info.directory:
-        return 1.0, "même dossier"
-    robot_top = robot.directory.split("/")[0].casefold()
-    set_top = set_info.directory.split("/")[0].casefold()
-    if robot.root_id == set_info.root_id and robot_top and robot_top == set_top:
-        return 0.5, f"même arborescence « {robot.directory.split('/')[0]} »"
-    if robot.root_id == set_info.root_id:
-        return 0.2, "même source"
-    return 0.0, "sources différentes"
+    if bound_only:
+        return _ratio_bound(r, s) * 0.8
+    return _name_ratio(r, s) * 0.8
 
 
 def score_pair(robot: RobotInfo, set_info: SetInfo) -> Candidate:
+    """Score et preuves détaillées (ce qui est enregistré et montré à l'utilisateur)."""
     evidence: list[Evidence] = []
+    total, coverage = _score_total(robot, set_info, evidence)
+    score = max(0.0, min(100.0, round(total, 1)))
+    return Candidate(robot, score, _level(robot, score, coverage), evidence, coverage)
+
+
+def exact_score(robot: RobotInfo, set_info: SetInfo) -> tuple[float, str]:
+    """Le **même** score et le même niveau que :func:`score_pair`, par le même calcul, mais
+    sans fabriquer les preuves (2.1) : sert à classer vite, les preuves ne sont construites
+    que pour les robots retenus."""
+    total, coverage = _score_total(robot, set_info, None)
+    score = max(0.0, min(100.0, round(total, 1)))
+    return score, _level(robot, score, coverage)
+
+
+def _name_bounded_score(robot: RobotInfo, set_info: SetInfo) -> float:
+    """Majorant sûr du score : calcul exact, sauf la similarité des noms remplacée par son
+    majorant rapide. L'arrondi au dixième est le même, il conserve l'ordre."""
+    total, _coverage = _score_total(robot, set_info, None, names_bound_only=True)
+    return max(0.0, min(100.0, round(total, 1)))
+
+
+def _level(robot: RobotInfo, score: float, coverage: float) -> str:
+    level = level_for(score, bool(robot.inputs), coverage)
+    if level == "forte" and robot.inputs_origin == "set_range":
+        level = "moyenne"  # paramètres déduits de SET, pas du code : jamais « certain »
+    return level
+
+
+def _score_total(
+    robot: RobotInfo,
+    set_info: SetInfo,
+    evidence: list[Evidence] | None,
+    names_bound_only: bool = False,
+) -> tuple[float, float]:
+    """Somme pondérée des critères ; les preuves sont ajoutées à ``evidence`` si fourni."""
     total = 0.0
     coverage = 0.0
-    keys = set(set_info.params)
+    keys = set_info.params.keys()
     if robot.inputs:
-        inputs = set(robot.inputs)
+        inputs = robot.inputs.keys()
         common = keys & inputs
         cov_set = len(common) / len(keys) if keys else 0.0
         cov_robot = len(common) / len(inputs)
         coverage = cov_set
         value = 0.75 * cov_set + 0.25 * cov_robot
         total += WEIGHTS["coverage"] * value
-        evidence.append(
-            Evidence(
-                "couverture_parametres",
-                WEIGHTS["coverage"],
-                value,
-                "pour" if common else "contre",
-                {
-                    "communs": len(common),
-                    "parametres_set": len(keys),
-                    "parametres_robot": len(inputs),
-                    "exemples": sorted(common)[:8],
-                    "parametres_lus_dans": ORIGIN_LABELS.get(robot.inputs_origin, "la source"),
-                },
+        if evidence is not None:
+            evidence.append(
+                Evidence(
+                    "couverture_parametres",
+                    WEIGHTS["coverage"],
+                    value,
+                    "pour" if common else "contre",
+                    {
+                        "communs": len(common),
+                        "parametres_set": len(keys),
+                        "parametres_robot": len(inputs),
+                        "exemples": sorted(common)[:8],
+                        "parametres_lus_dans": ORIGIN_LABELS.get(robot.inputs_origin, "la source"),
+                    },
+                )
             )
-        )
         if common:
             fits = [
                 n
@@ -187,19 +278,6 @@ def score_pair(robot: RobotInfo, set_info: SetInfo) -> Candidate:
             ]
             ratio = len(fits) / len(common)
             total += WEIGHTS["types"] * ratio
-            evidence.append(
-                Evidence(
-                    "compatibilite_types",
-                    WEIGHTS["types"],
-                    ratio,
-                    "pour" if ratio >= 0.9 else "contre",
-                    {
-                        "compatibles": len(fits),
-                        "verifies": len(common),
-                        "incompatibles": sorted(common - set(fits))[:8],
-                    },
-                )
-            )
             equal = [
                 n
                 for n in common
@@ -208,29 +286,45 @@ def score_pair(robot: RobotInfo, set_info: SetInfo) -> Candidate:
             ]
             ratio_defaults = len(equal) / len(common)
             total += WEIGHTS["defaults"] * ratio_defaults
-            evidence.append(
-                Evidence(
-                    "valeurs_par_defaut",
-                    WEIGHTS["defaults"],
-                    ratio_defaults,
-                    "pour",
-                    {"identiques": len(equal), "verifies": len(common)},
+            if evidence is not None:
+                evidence.append(
+                    Evidence(
+                        "compatibilite_types",
+                        WEIGHTS["types"],
+                        ratio,
+                        "pour" if ratio >= 0.9 else "contre",
+                        {
+                            "compatibles": len(fits),
+                            "verifies": len(common),
+                            "incompatibles": sorted(common - set(fits))[:8],
+                        },
+                    )
                 )
-            )
-        unknown = keys - inputs
-        if keys and unknown:
-            fraction = len(unknown) / len(keys)
+                evidence.append(
+                    Evidence(
+                        "valeurs_par_defaut",
+                        WEIGHTS["defaults"],
+                        ratio_defaults,
+                        "pour",
+                        {"identiques": len(equal), "verifies": len(common)},
+                    )
+                )
+        unknown_count = len(keys) - len(common)
+        if keys and unknown_count:
+            fraction = unknown_count / len(keys)
             total -= PENALTY_UNKNOWN * fraction
-            evidence.append(
-                Evidence(
-                    "parametres_inconnus_du_robot",
-                    -PENALTY_UNKNOWN,
-                    fraction,
-                    "contre",
-                    {"inconnus": len(unknown), "exemples": sorted(unknown)[:8]},
+            if evidence is not None:
+                unknown = keys - inputs
+                evidence.append(
+                    Evidence(
+                        "parametres_inconnus_du_robot",
+                        -PENALTY_UNKNOWN,
+                        fraction,
+                        "contre",
+                        {"inconnus": len(unknown), "exemples": sorted(unknown)[:8]},
+                    )
                 )
-            )
-    else:
+    elif evidence is not None:
         evidence.append(
             Evidence(
                 "parametres_inaccessibles",
@@ -243,55 +337,60 @@ def score_pair(robot: RobotInfo, set_info: SetInfo) -> Candidate:
                 },
             )
         )
-    similarity = name_similarity(robot.name, set_info.name)
+    r_key = logical_key(robot.name)
+    similarity = _key_similarity(r_key, logical_key(set_info.name), names_bound_only)
     if set_info.named_robot:
-        named = name_similarity(robot.name, set_info.named_robot) >= 1.0
-        evidence.append(
-            Evidence(
-                "nom_du_robot_dans_le_set",
-                0.0,
-                1.0 if named else 0.0,
-                "pour" if named else "contre",
-                {"ecrit_dans_le_set": set_info.named_robot, "robot": robot.name},
+        named = _key_similarity(r_key, logical_key(set_info.named_robot)) >= 1.0
+        if evidence is not None:
+            evidence.append(
+                Evidence(
+                    "nom_du_robot_dans_le_set",
+                    0.0,
+                    1.0 if named else 0.0,
+                    "pour" if named else "contre",
+                    {"ecrit_dans_le_set": set_info.named_robot, "robot": robot.name},
+                )
             )
-        )
         similarity = 1.0 if named else similarity * 0.5
     total += WEIGHTS["name"] * similarity
-    evidence.append(
-        Evidence(
-            "similarite_noms",
-            WEIGHTS["name"],
-            similarity,
-            "pour" if similarity >= 0.6 else "contre",
-            {"robot": robot.name, "set": set_info.name},
-        )
-    )
-    location, label = location_score(robot, set_info)
-    if robot.batch is not None and robot.batch == set_info.batch:
+    if evidence is not None:
         evidence.append(
             Evidence(
-                "crees_ensemble",
-                0.0,
-                1.0,
-                "pour",
-                {
-                    "constat": "même date de modification (à 2 s près) dans un petit lot",
-                    "fichiers_du_lot": robot.batch[1],
-                },
+                "similarite_noms",
+                WEIGHTS["name"],
+                similarity,
+                "pour" if similarity >= 0.6 else "contre",
+                {"robot": robot.name, "set": set_info.name},
             )
         )
+    location, label = location_score(robot, set_info)
+    if robot.batch is not None and robot.batch == set_info.batch:
+        if evidence is not None:
+            evidence.append(
+                Evidence(
+                    "crees_ensemble",
+                    0.0,
+                    1.0,
+                    "pour",
+                    {
+                        "constat": "même date de modification (à 2 s près) dans un petit lot",
+                        "fichiers_du_lot": robot.batch[1],
+                    },
+                )
+            )
         if location < 0.7:
             location, label = 0.7, f"{label} ; créés ensemble"
     total += WEIGHTS["location"] * location
-    evidence.append(
-        Evidence(
-            "emplacement",
-            WEIGHTS["location"],
-            location,
-            "pour" if location > 0 else "incertitude",
-            {"constat": label},
+    if evidence is not None:
+        evidence.append(
+            Evidence(
+                "emplacement",
+                WEIGHTS["location"],
+                location,
+                "pour" if location > 0 else "incertitude",
+                {"constat": label},
+            )
         )
-    )
     if set_info.format == "unknown" or robot.platform == "unknown":
         platform_value, polarity = 0.5, "incertitude"
     elif set_info.format == robot.platform:
@@ -299,20 +398,17 @@ def score_pair(robot: RobotInfo, set_info: SetInfo) -> Candidate:
     else:
         platform_value, polarity = 0.0, "contre"
     total += WEIGHTS["platform"] * platform_value
-    evidence.append(
-        Evidence(
-            "plateforme",
-            WEIGHTS["platform"],
-            platform_value,
-            polarity,
-            {"set": set_info.format, "robot": robot.platform},
+    if evidence is not None:
+        evidence.append(
+            Evidence(
+                "plateforme",
+                WEIGHTS["platform"],
+                platform_value,
+                polarity,
+                {"set": set_info.format, "robot": robot.platform},
+            )
         )
-    )
-    score = max(0.0, min(100.0, round(total, 1)))
-    level = level_for(score, bool(robot.inputs), coverage)
-    if level == "forte" and robot.inputs_origin == "set_range":
-        level = "moyenne"  # paramètres déduits de SET, pas du code : jamais « certain »
-    return Candidate(robot, score, level, evidence, coverage)
+    return total, coverage
 
 
 def level_for(score: float, has_source: bool, coverage: float) -> str:
@@ -486,12 +582,19 @@ def rank_candidates(
 
     s_key = key_of(set_info.name)
     named_key = key_of(set_info.named_robot) if set_info.named_robot else None
-    bounded = sorted(
-        ((_upper_bound(r, set_info, key_of(r.name), s_key, named_key), r) for r in robots),
-        key=lambda item: (-item[0], item[1].file_id),
-    )
+    # Tas de (−majorant, n° de fichier, étape, robot). Étape 0 : majorant rapide ; étape 1 :
+    # tout exact sauf les noms (majorant des lettres communes) ; étape 2 : score exact sans
+    # les preuves (2.1). Chaque valeur est un majorant sûr du score final ; les preuves ne
+    # sont construites que pour les robots qui passent l'étape 2.
+    heap: list[tuple[float, int, int, RobotInfo]] = [
+        (-_upper_bound(r, set_info, key_of(r.name), s_key, named_key), r.file_id, 0, r)
+        for r in robots
+    ]
+    heapq.heapify(heap)
     kept: list[Candidate] = []
-    for bound, robot in bounded:
+    while heap:
+        negative, file_id, stage, robot = heapq.heappop(heap)
+        bound = -negative
         if bound < MIN_SCORE:
             break
         if (
@@ -500,6 +603,14 @@ def rank_candidates(
             and (bound < kept[0].score - AMBIGUITY_GAP or bound < 50)
         ):
             break
+        if stage == 0:
+            heapq.heappush(heap, (-_name_bounded_score(robot, set_info), file_id, 1, robot))
+            continue
+        if stage == 1:
+            score, level = exact_score(robot, set_info)
+            if level != "none":
+                heapq.heappush(heap, (-score, file_id, 2, robot))
+            continue
         candidate = score_pair(robot, set_info)
         if candidate.level != "none":
             bisect.insort(kept, candidate, key=_rank_key)
@@ -613,3 +724,71 @@ class CandidateIndex:
 
     def rank(self, set_info: SetInfo, limit: int = 5) -> list[Candidate]:
         return rank_candidates(set_info, self.candidates(set_info), limit, self.keys)
+
+
+# --- Classement sur plusieurs cœurs (2.1) ----------------------------------------------------
+#: SET par bloc envoyé à un processus de calcul.
+RANK_CHUNK = 250
+
+_WORKER_INDEX: CandidateIndex | None = None
+
+
+def evidence_detail_json(evidence: Evidence) -> str:
+    return json.dumps(evidence.detail, ensure_ascii=False, sort_keys=True)
+
+
+def _init_rank_worker(robots: list[RobotInfo]) -> None:
+    global _WORKER_INDEX
+    _WORKER_INDEX = CandidateIndex(robots)
+
+
+_Ranked = list[tuple[int, float, str, list[Evidence], float, list[str]]]
+
+
+def _rank_chunk(sets: Sequence[SetInfo]) -> list[_Ranked]:
+    if _WORKER_INDEX is None:
+        raise RuntimeError("processus de calcul non préparé")
+    return [
+        [
+            (
+                c.robot.file_id,
+                c.score,
+                c.level,
+                c.evidence,
+                c.coverage,
+                [evidence_detail_json(e) for e in c.evidence],
+            )
+            for c in _WORKER_INDEX.rank(s)
+        ]
+        for s in sets
+    ]
+
+
+def rank_all(
+    sets: list[SetInfo], robots: list[RobotInfo], *, processes: int | None = None
+) -> Generator[tuple[list[SetInfo], list[list[Candidate]]]]:
+    """Classement de tous les SET, bloc par bloc, sur plusieurs cœurs si utile ; les blocs sont
+    rendus dans l'ordre. Identique à ``CandidateIndex(robots).rank(s)`` pour chaque SET."""
+    by_id = {robot.file_id: robot for robot in robots}
+    chunks = chunked(sets, RANK_CHUNK)
+    results = ordered_map(
+        _rank_chunk,
+        chunks,
+        initializer=_init_rank_worker,
+        initargs=(robots,),
+        processes=processes,
+    )
+    try:
+        for chunk, ranked in zip(chunks, results, strict=False):
+            yield (
+                list(chunk),
+                [
+                    [
+                        Candidate(by_id[f], score, level, ev, cov, as_json)
+                        for f, score, level, ev, cov, as_json in r
+                    ]
+                    for r in ranked
+                ],
+            )
+    finally:
+        results.close()

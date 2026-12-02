@@ -25,7 +25,7 @@ from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
 from mtlm.ui.base import ActionRegistry, Dialogs, TaskFunction, TaskRunner
-from mtlm.ui.fx import Backdrop, Skyline
+from mtlm.ui.fx import Backdrop, HoloLogo, Reveal, Skyline
 from mtlm.ui.theme import app_icon
 
 
@@ -182,8 +182,7 @@ class MainWindow(QMainWindow):
         left = QVBoxLayout(side)
         left.setContentsMargins(14, 22, 14, 16)
         brand_row = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(app_icon(64).pixmap(40, 40))
+        logo = HoloLogo(app_icon(128).pixmap(96, 96))  # 2.1 : logo « hologramme »
         brand = QLabel(tr("MT4 MT5\nLibrary Manager PRO"))
         brand.setObjectName("brand")
         brand_row.addWidget(logo)
@@ -194,7 +193,7 @@ class MainWindow(QMainWindow):
         left.addWidget(safe)
         left.addSpacing(6)
         left.addWidget(self.sidebar, 1)
-        left.addWidget(Skyline())
+        left.addWidget(Skyline(height=130))
         version = QLabel(tr("Version {version}", version=__version__))
         version.setObjectName("brandSub")
         left.addWidget(version)
@@ -209,6 +208,7 @@ class MainWindow(QMainWindow):
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(36, 30, 36, 22)
         content_layout.addWidget(self.stack)
+        self._reveal = Reveal(self.stack)  # 2.1 : transition entre deux écrans
         layout.addWidget(content, 1)
         self.setCentralWidget(container)
         self._menu()
@@ -260,7 +260,10 @@ class MainWindow(QMainWindow):
         key = current.data(Qt.ItemDataRole.UserRole)
         if key is None:
             return
+        changed = self.stack.currentWidget() is not self.pages[key]
         self.stack.setCurrentWidget(self.pages[key])
+        if changed:
+            self._reveal.play()
         # 1.9.4 : on ne recharge pas une page si rien n'a changé depuis son dernier affichage
         # (sur un grand disque, recharger chaque page à chaque clic figeait l'écran).
         if self._shown.get(key) != database_version(self.app.ctx.conn):

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QWidget
 
 from mtlm.core.clock import FixedClock
 from mtlm.core.paths import AppPaths
+from mtlm.ui import fx
 from mtlm.ui.main import build_window
 from mtlm.ui.window import MainWindow
 
@@ -77,3 +78,21 @@ def window(
     yield win
     win.app.wait()
     win.app.ctx.close()
+
+
+@pytest.fixture
+def animated(  # fenêtre avec les animations actives (2.0, 2.1)
+    qtbot: object,
+    paths: AppPaths,
+    clock: FixedClock,
+    dialogs: FakeDialogs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> object:
+    monkeypatch.setenv("MTLM_ANIMATIONS", "1")
+    win = build_window(paths, dialogs, clock)
+    qtbot.addWidget(win)  # type: ignore[attr-defined]
+    win.show()
+    yield win
+    win.app.wait()
+    win.app.ctx.close()
+    fx.set_animations(False)

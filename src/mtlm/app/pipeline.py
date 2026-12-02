@@ -25,6 +25,7 @@ from mtlm.app.settings import SettingsService
 from mtlm.app.sources import SourceService
 from mtlm.core.control import Cancelled, TaskControl
 from mtlm.core.i18n import tr
+from mtlm.store.database import analysis_writes
 
 Report = Callable[[str], None]
 
@@ -280,13 +281,14 @@ def run_steps(
     """Exécute les étapes demandées dans l'ordre ; retourne (libellé, résumé) par étape."""
     results = []
     chosen = [step for step in STEPS if step.key in keys]
-    for number, step in enumerate(chosen, start=1):
-        control.checkpoint()
-        prefix = tr("Étape {number}/{v} — ", number=number, v=len(chosen))
+    with analysis_writes(ctx.conn):
+        for number, step in enumerate(chosen, start=1):
+            control.checkpoint()
+            prefix = tr("Étape {number}/{v} — ", number=number, v=len(chosen))
 
-        def prefixed(text: str, prefix: str = prefix) -> None:
-            report(prefix + text)
+            def prefixed(text: str, prefix: str = prefix) -> None:
+                report(prefix + text)
 
-        prefixed(f"{step.label}…")
-        results.append((step.label, step.run(ctx, control, prefixed)))
+            prefixed(f"{step.label}…")
+            results.append((step.label, step.run(ctx, control, prefixed)))
     return results

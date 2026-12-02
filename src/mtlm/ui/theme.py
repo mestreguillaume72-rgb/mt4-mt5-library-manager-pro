@@ -125,8 +125,8 @@ QListWidget#navigation {{ background: transparent; border: none; color: {p.muted
 QListWidget#navigation::item {{ padding: 9px 12px; margin: 2px 4px; border-radius: 10px;
                                 border-left: 3px solid transparent; }}
 QListWidget#navigation::item:selected {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {_rgba(p.accent, 0.26)},
-                                stop:1 {_rgba(p.accent, 0.02)});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {_rgba(p.accent, 0.30)},
+                                stop:0.65 {_rgba(p.accent, 0.05)}, stop:1 {_rgba(p.neon, 0.14)});
     color: {p.title}; border-left: 3px solid {p.accent}; }}
 QListWidget#navigation::item:hover:!selected {{ background: {_rgba(p.neon, 0.06)};
                                                 color: {p.text}; }}
@@ -136,8 +136,12 @@ QListWidget#navigation::item:disabled {{ color: {_rgba(p.accent, 0.65)}; font-si
 
 /* ---------- Cartes en verre ---------- */
 QFrame#card {{ background: {glass}; border: 1px solid {p.border}; border-radius: 18px;
-               border-top: 1px solid {gold_line}; }}
-QFrame#card:hover {{ border: 1px solid {_rgba(p.accent, 0.45)}; }}
+               border-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                   stop:0 {_rgba(p.accent, 0.55)}, stop:0.45 {_rgba(p.border, 0.9)},
+                   stop:1 {_rgba(p.neon, 0.35)}); }}
+QFrame#card:hover {{ border-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                   stop:0 {p.accent}, stop:0.5 {_rgba(p.accent, 0.25)},
+                   stop:1 {p.neon}); }}
 QFrame#card[tone="success"] {{ border: 1px solid {_rgba(p.success, 0.40)};
                                border-top: 2px solid {p.success}; }}
 QFrame#card[tone="warning"] {{ border: 1px solid {_rgba(p.warning, 0.40)};
@@ -244,6 +248,8 @@ QTabBar::tab:hover:!selected {{ color: {p.neon}; }}
 
 QProgressBar {{ background: {p.surface_alt}; border: 1px solid {p.border}; border-radius: 5px;
                 height: 8px; max-height: 8px; text-align: center; color: transparent; }}
+QProgressBar#energy {{ border: none; background: transparent; height: 12px;
+                       max-height: 12px; min-height: 12px; }}
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                        stop:0 {p.accent_2}, stop:0.6 {p.accent}, stop:1 {p.neon});
                        border-radius: 4px; }}

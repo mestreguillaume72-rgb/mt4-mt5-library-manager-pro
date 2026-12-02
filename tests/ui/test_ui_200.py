@@ -5,33 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from mtlm.app.settings import SettingsService
-from mtlm.core.clock import FixedClock
-from mtlm.core.paths import AppPaths
 from mtlm.ui import fx
 from mtlm.ui.base import FlowLayout
-from mtlm.ui.main import build_window
-from tests.ui.conftest import FakeDialogs
-
-
-@pytest.fixture
-def animated(
-    qtbot: object,
-    paths: AppPaths,
-    clock: FixedClock,
-    dialogs: FakeDialogs,
-    monkeypatch: pytest.MonkeyPatch,
-) -> object:
-    monkeypatch.setenv("MTLM_ANIMATIONS", "1")
-    win = build_window(paths, dialogs, clock)
-    qtbot.addWidget(win)  # type: ignore[attr-defined]
-    win.show()
-    yield win
-    win.app.wait()
-    win.app.ctx.close()
-    fx.set_animations(False)
 
 
 def test_effets_dessines_et_animes(animated: object, qtbot: object) -> None:

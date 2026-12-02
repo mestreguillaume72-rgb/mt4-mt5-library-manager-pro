@@ -48,6 +48,20 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("COMMIT")
 
 
+@contextmanager
+def analysis_writes(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Pendant l'analyse (2.1) : ``synchronous=NORMAL``. Avec le journal WAL, la base reste
+    toujours cohérente ; seule une coupure de courant peut faire perdre les toutes dernières
+    écritures de l'analyse, qui sont recalculées à la prochaine analyse (elle reprend où
+    elle en était). Les actions sur les fichiers (quarantaine, Corbeille, rangement) gardent
+    ``synchronous=FULL``."""
+    conn.execute("PRAGMA synchronous = NORMAL")
+    try:
+        yield conn
+    finally:
+        conn.execute("PRAGMA synchronous = FULL")
+
+
 def integrity_ok(conn: sqlite3.Connection) -> bool:
     row = conn.execute("PRAGMA integrity_check").fetchone()
     return row is not None and row[0] == "ok"

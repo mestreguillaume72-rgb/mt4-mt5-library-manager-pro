@@ -21,7 +21,7 @@ import logging
 import os
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 
@@ -30,6 +30,7 @@ from mtlm.app.jobs import JobStore
 from mtlm.audit.journal import ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock, iso_utc
 from mtlm.core.control import TaskControl
+from mtlm.core.parallel import chunked, ordered_map
 from mtlm.formats.signatures import EXPECTED
 from mtlm.fs.reader import ReadOnlyFile
 from mtlm.metatrader.classify import Classification, classify
@@ -79,6 +80,60 @@ class _File:
 
 
 BATCH = 500
+#: Sources par bloc envoyé à un processus de calcul (2.1).
+SOURCE_CHUNK = 64
+
+
+@dataclass
+class _SourceResult:
+    """Lecture et analyse d'une source, faites dans un processus de calcul (2.1)."""
+
+    parsed: MqlSource | None
+    warnings: list[str]
+    encoding: str = ""
+    confidence: float = 0.0
+    minhash: bytes | None = None
+    error: str | None = None
+
+
+def read_source(path: bytes) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with ReadOnlyFile(path) as handle:
+        for chunk in handle.chunks():
+            total += len(chunk)
+            if total > MAX_SOURCE_BYTES:
+                raise ValueError("source trop volumineuse (> 8 Mio) : non analysée")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def analyse_source(path: bytes, sha256: bytes | None, full: bool) -> _SourceResult:
+    """Lit la source (lecture seule), vérifie qu'elle correspond à son empreinte, puis
+    l'analyse si ``full`` (sinon : copie d'un contenu déjà analysé, seulement vérifiée)."""
+    warnings: list[str] = []
+    try:
+        data = read_source(path)
+        if sha256 is not None and hashlib.sha256(data).digest() != sha256:
+            warnings.append("contenu différent de l'empreinte : relancez inventaire et empreintes")
+            return _SourceResult(None, warnings)
+        if not full:
+            return _SourceResult(None, warnings)
+        decoded = decode_text(data)
+        if decoded.confidence < 0.5:
+            warnings.append(f"encodage incertain ({decoded.encoding})")
+        parsed = parse_mql(decoded.text)
+        warnings.extend(parsed.warnings)
+        no_comments, _ = source_text_parts(decoded.text)
+        minhash = sketch(shingle_hashes(tokens(no_comments)))
+    except Exception as exc:  # un fichier malformé ne bloque jamais le traitement
+        warnings.append(f"analyse impossible : {exc}")
+        return _SourceResult(None, warnings, error=str(exc))
+    return _SourceResult(parsed, warnings, decoded.encoding, decoded.confidence, minhash)
+
+
+def _analyse_chunk(items: Sequence[tuple[bytes, bytes | None, bool]]) -> list[_SourceResult]:
+    return [analyse_source(path, sha256, full) for path, sha256, full in items]
 
 
 class RecognitionService:
@@ -186,6 +241,76 @@ class RecognitionService:
         certainties: Counter[str],
         progress: Callable[[RecognitionSummary], None] | None,
     ) -> None:
+        sources = [item for item in files if self._is_source(item)]
+        results = self._analysed(sources)
+        try:
+            self._classify_all(files, results, ctl, summary, types, certainties, progress)
+        finally:
+            results.close()
+
+    def _is_source(self, item: _File) -> bool:
+        return (
+            item.hash_state == "validated"
+            and item.content_id is not None
+            and item.ext in SOURCE_EXTS
+            and not self._misleading(item)
+        )
+
+    @staticmethod
+    def _misleading(item: _File) -> bool:
+        return (
+            bool(item.magic)
+            and item.magic != "empty"
+            and item.ext in EXPECTED
+            and item.magic not in EXPECTED[item.ext]
+        )
+
+    def _analysed(self, sources: list[_File]) -> Generator[_SourceResult]:
+        """Lecture et analyse des sources sur plusieurs cœurs (2.1), dans l'ordre. Un contenu
+        présent en plusieurs copies n'est analysé qu'une fois ; chaque copie est relue et
+        vérifiée contre son empreinte."""
+        seen: set[int] = set()
+        tasks: list[tuple[bytes, bytes | None, bool]] = []
+        for item in sources:
+            assert item.content_id is not None  # noqa: S101 — garanti par _is_source
+            path = os.path.join(os.fsencode(item.root), item.rel_path_bytes)  # noqa: PTH118
+            tasks.append((path, item.sha256, item.content_id not in seen))
+            seen.add(item.content_id)
+        copies = Counter(item.content_id for item in sources)
+        shared: dict[int, _SourceResult] = {}
+        blocks = ordered_map(_analyse_chunk, chunked(tasks, SOURCE_CHUNK))
+        try:
+            position = 0
+            for block in blocks:
+                for result in block:
+                    item = sources[position]
+                    full = tasks[position][2]
+                    position += 1
+                    content_id = int(item.content_id or 0)
+                    if not full and result.error is None and not result.warnings:
+                        first = shared.get(content_id)
+                        # Copie : même contenu vérifié ⇒ même analyse (sinon : analysée ici).
+                        result = (
+                            first
+                            if first is not None
+                            else analyse_source(tasks[position - 1][0], item.sha256, True)
+                        )
+                    elif full and copies[content_id] > 1 and result.parsed is not None:
+                        shared[content_id] = result
+                    yield result
+        finally:
+            blocks.close()
+
+    def _classify_all(
+        self,
+        files: list[_File],
+        results: Iterator[_SourceResult],
+        ctl: TaskControl,
+        summary: RecognitionSummary,
+        types: Counter[str],
+        certainties: Counter[str],
+        progress: Callable[[RecognitionSummary], None] | None,
+    ) -> None:
         for index, item in enumerate(files, start=1):
             summary.done = index
             if progress is not None and index % BATCH == 0:
@@ -201,19 +326,10 @@ class RecognitionService:
                 continue
             warnings: list[str] = []
             source: MqlSource | None = None
-            misleading = (
-                bool(item.magic)
-                and item.magic != "empty"
-                and item.ext in EXPECTED
-                and item.magic not in EXPECTED[item.ext]
-            )
-            if item.ext in SOURCE_EXTS and not misleading:
-                try:
-                    source = self._source_meta(item, warnings)
-                    summary.sources_parsed += source is not None
-                except Exception as exc:  # un fichier malformé ne bloque jamais le traitement
-                    warnings.append(f"analyse impossible : {exc}")
-                    log.warning("Analyse impossible du fichier %s : %s", item.id, exc)
+            misleading = self._misleading(item)
+            if self._is_source(item):
+                source = self._source_meta(item, next(results), warnings)
+                summary.sources_parsed += source is not None
             paired = self._paired_type(item) if item.ext in ("ex4", "ex5") else None
             result = classify(
                 ext=item.ext,
@@ -230,39 +346,25 @@ class RecognitionService:
             certainties[result.certainty] += 1
 
     # ------------------------------------------------------------------------------------
-    def _read(self, item: _File) -> bytes:
-        path = os.path.join(os.fsencode(item.root), item.rel_path_bytes)  # noqa: PTH118
-        chunks: list[bytes] = []
-        total = 0
-        with ReadOnlyFile(path) as handle:
-            for chunk in handle.chunks():
-                total += len(chunk)
-                if total > MAX_SOURCE_BYTES:
-                    raise ValueError("source trop volumineuse (> 8 Mio) : non analysée")
-                chunks.append(chunk)
-        return b"".join(chunks)
-
-    def _source_meta(self, item: _File, warnings: list[str]) -> MqlSource | None:
-        data = self._read(item)
-        if item.sha256 is not None and hashlib.sha256(data).digest() != item.sha256:
-            warnings.append("contenu différent de l'empreinte : relancez inventaire et empreintes")
+    def _source_meta(
+        self, item: _File, result: _SourceResult, warnings: list[str]
+    ) -> MqlSource | None:
+        warnings.extend(result.warnings)
+        if result.error is not None:
+            log.warning("Analyse impossible du fichier %s : %s", item.id, result.error)
+        parsed = result.parsed
+        if parsed is None:
             return None
-        decoded = decode_text(data)
-        if decoded.confidence < 0.5:
-            warnings.append(f"encodage incertain ({decoded.encoding})")
-        parsed = parse_mql(decoded.text)
-        warnings.extend(parsed.warnings)
         existing = self._conn.execute(
             "SELECT engine_version FROM mql_source_meta WHERE content_id = ?", (item.content_id,)
         ).fetchone()
         if existing is None or existing[0] != ENGINE_VERSION:
-            no_comments, _ = source_text_parts(decoded.text)
             self._store_meta(
                 item.content_id,
-                decoded.encoding,
-                decoded.confidence,
+                result.encoding,
+                result.confidence,
                 parsed,
-                sketch(shingle_hashes(tokens(no_comments))),
+                result.minhash or b"",
             )
         return parsed
 
