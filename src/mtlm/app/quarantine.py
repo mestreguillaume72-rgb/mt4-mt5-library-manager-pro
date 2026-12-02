@@ -185,8 +185,8 @@ class QuarantineService:
         if not entries:
             raise QuarantineError(
                 tr(
-                    "Aucun doublon exact admissible à mettre en quarantaine (lancez « mtlm "
-                    "doublons »)."
+                    "Aucun doublon exact admissible à mettre en quarantaine (lancez l'analyse : "
+                    "étape « Doublons et similarités »)."
                 )
             )
         total = sum(e.size for e in entries)
@@ -474,7 +474,7 @@ class QuarantineService:
             raise QuarantineError(
                 tr(
                     "Arrêt : des fichiers du lot ne sont plus des doublons exacts connus "
-                    "(relancez « mtlm doublons » et une simulation)."
+                    "(relancez l'analyse, étape « Doublons et similarités », puis une simulation)."
                 )
             )
 

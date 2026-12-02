@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.0.0] — Design « Dubaï 2050 » et re-test complet
+
+### Nouveau
+- **Nouveau design futuriste** : nuit profonde, or et cyan néon, cartes en verre, chiffres
+  dorés, grille de perspective lumineuse, ligne d'horizon de tours futuristes au bas du
+  menu (fenêtres qui scintillent, balise, faisceau, reflet dans l'eau), ligne néon sous
+  chaque titre, reflet doré qui passe sur les boutons principaux.
+- Réglage **« Animations »** dans les Paramètres pour tout arrêter sur un ordinateur ancien
+  (au repos, les animations utilisent environ 4 % d'un cœur du processeur).
+- **Comparer deux SET** : cliquez sur deux SET de la liste puis « Comparer ».
+
+### Corrigé
+- Boutons dont le texte était coupé (« cepter l'associati… ») quand la fenêtre est étroite :
+  ils passent maintenant à la ligne.
+- **Aide** : traduite en anglais et en espagnol, noms d'écrans à jour, ancien texte faux
+  sur les archives RAR/7z retiré.
+- Messages de la Quarantaine qui renvoyaient à une commande « mtlm doublons » au lieu de
+  l'analyse.
+
+### Vérifié
+- Nouveau parcours de test automatique : bibliothèque réaliste (robots, copies, SET en vrac,
+  robot seulement compilé, archive normale, protégée par mot de passe et abîmée), analyse
+  complète, robot modifié puis ré-analysé, **chaque bouton des 18 écrans** avec des lignes
+  choisies et « oui » à chaque question, remise à zéro puis nouvelle analyse. Aucune erreur
+  inattendue, base intacte, aucun fichier d'origine modifié.
+
 ## [1.9.4] — Grand disque : beaucoup plus rapide
 
 ### Corrigé

@@ -978,38 +978,76 @@ class SettingsPage(Page):
         self.refresh()
 
 
-HELP = f"""
-<h3>{APP_NAME}</h3>
-<p>Version {__version__} — moteur {ENGINE_VERSION}</p>
-<h4>Par où commencer ?</h4>
-<ol>
-<li><b>Sources</b> : « Ajouter un dossier… » (votre bibliothèque MetaTrader).
-Rien n'y sera écrit.</li>
-<li><b>Analyse</b> : « Tout analyser ». Vous pouvez mettre en pause, reprendre ou annuler.</li>
-<li><b>Tableau de bord</b> : chiffres réels de votre bibliothèque.</li>
-<li><b>SET et associations</b> : acceptez ou rejetez les associations proposées.</li>
-<li><b>Doublons</b>, puis <b>Quarantaine</b> (copie vérifiée après simulation et confirmation).</li>
-<li><b>Bibliothèque organisée</b> : copie rangée dans un nouveau dossier.</li>
-</ol>
-<h4>Garanties</h4>
-<ul>
-<li>Vos fichiers d'origine ne sont <b>jamais</b> modifiés ni déplacés par l'analyse.</li>
-<li>Un fichier n'est retiré de vos dossiers que si <b>vous</b> le demandez et le confirmez :
-il part dans la <b>Corbeille</b> (récupérable), et seulement si une copie identique est
-conservée, sauf accord explicite pour un exemplaire unique.</li>
-<li>Aucun robot, indicateur, script ou DLL n'est jamais exécuté.</li>
-<li>Aucune donnée n'est envoyée sur Internet.</li>
-<li>Chaque action sensible est inscrite dans un journal d'audit infalsifiable.</li>
-</ul>
-<h4>Limites (formats opaques)</h4>
-<ul>
-<li>Les fichiers compilés <b>EX4/EX5</b> ne sont ni décompilés ni lus : leur type est déduit du
-dossier ou d'une source de même nom (« probable » au mieux).</li>
-<li>Une association SET ↔ robot sans source lisible reste « à vérifier ».</li>
-<li>Seules les archives ZIP sont inspectées (RAR/7z identifiés mais non ouverts).</li>
-<li>La similarité est textuelle : deux codes réécrits différemment ne sont pas rapprochés.</li>
-</ul>
-"""
+def help_html() -> str:
+    """Aide dans la langue choisie (2.0 : traduite, noms d'écrans à jour)."""
+    steps = [
+        tr(
+            "<b>Mes dossiers</b> : « Ajouter un dossier… » (votre bibliothèque MetaTrader, "
+            "même sur un disque externe). Rien n'y sera écrit."
+        ),
+        tr(
+            "<b>Analyse</b> : « Tout analyser ». Le temps restant est affiché ; vous pouvez "
+            "mettre en pause, reprendre, annuler, ou « Recommencer l'analyse à zéro »."
+        ),
+        tr("<b>Accueil</b> : les chiffres réels de votre bibliothèque."),
+        tr(
+            "<b>Robots et SET</b> : acceptez ou rejetez les robots proposés pour chaque SET ;"
+            " choisissez deux SET pour les comparer."
+        ),
+        tr(
+            "<b>Doublons</b>, puis <b>Quarantaine</b> ou <b>Corbeille</b> (toujours après "
+            "confirmation)."
+        ),
+        tr(
+            "<b>Robots isolés</b>, <b>Indicateurs isolés</b>, <b>Sources MQ4/MQ5</b> et "
+            "<b>Bibliothèque rangée</b> : copies rangées dans un nouveau dossier, chaque "
+            "robot avec tout son dossier, sans doublon."
+        ),
+    ]
+    guarantees = [
+        tr(
+            "Vos fichiers d'origine ne sont <b>jamais</b> modifiés ni déplacés par l'analyse."
+            " Vous pouvez modifier un robot pendant ou après l'analyse : sa nouvelle version "
+            "est relue."
+        ),
+        tr(
+            "Un fichier n'est retiré de vos dossiers que si <b>vous</b> le demandez et le "
+            "confirmez : il part dans la <b>Corbeille</b> (récupérable). Pour un exemplaire "
+            "unique, une seconde confirmation est demandée."
+        ),
+        tr("Aucun robot, indicateur, script ou DLL n'est jamais exécuté."),
+        tr("Aucune donnée n'est envoyée sur Internet."),
+        tr("Chaque action sensible est inscrite dans un journal d'audit infalsifiable."),
+    ]
+    limits = [
+        tr(
+            "Les fichiers compilés <b>EX4/EX5</b> ne sont ni décompilés ni lus : leur type "
+            "est déduit du dossier, d'une source de même nom ou des SET rangés avec eux (« "
+            "probable » au mieux)."
+        ),
+        tr(
+            "Une association SET ↔ robot sans source lisible reste « à vérifier » ou « "
+            "moyenne », jamais « forte »."
+        ),
+        tr(
+            "Archives ZIP, RAR, 7z, TAR et GZ : leur contenu est lu sans rien extraire. Une "
+            "archive protégée par mot de passe ou abîmée est signalée, jamais forcée."
+        ),
+        tr(
+            "La similarité est textuelle : deux codes réécrits différemment ne sont pas rapprochés."
+        ),
+        tr("Le rapport « Fichiers à risque » repère des signes ; ce n'est pas un antivirus."),
+    ]
+
+    def items(texts: list[str]) -> str:
+        return "".join(f"<li>{text}</li>" for text in texts)
+
+    return (
+        f"<h3>{APP_NAME}</h3><p>Version {__version__} — {tr('moteur')} {ENGINE_VERSION}</p>"
+        f"<h4>{tr('Par où commencer ?')}</h4><ol>{items(steps)}</ol>"
+        f"<h4>{tr('Garanties')}</h4><ul>{items(guarantees)}</ul>"
+        f"<h4>{tr('Limites (formats opaques)')}</h4><ul>{items(limits)}</ul>"
+    )
 
 
 class HelpPage(Page):
@@ -1019,7 +1057,7 @@ class HelpPage(Page):
     def __init__(self, app: UiApp) -> None:
         super().__init__(app)
         browser = QTextBrowser()
-        browser.setHtml(HELP)
+        browser.setHtml(help_html())
         browser.setObjectName("aide.texte")
         self.layout_.addWidget(browser, 1)
         self.button_row(self.btn("demarrer", tr("Commencer : ajouter une source"), self.start))

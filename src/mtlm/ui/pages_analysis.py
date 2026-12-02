@@ -349,17 +349,32 @@ class SetsPage(Page):
         self.refresh()
 
     def compare(self) -> None:
-        set_id = self._set_id()
+        """Deux SET choisis dans la liste : comparés entre eux (2.0). Un seul : comparé au
+        SET dont le numéro est saisi."""
+        chosen = [int(v) for v in selected_values(self.sets)]
+        set_id = chosen[0] if chosen else self._set_id()
         if set_id is None:
-            self.app.dialogs.info(self.win, tr("Comparer"), tr("Sélectionnez un SET."))
+            self.app.dialogs.info(
+                self.win,
+                tr("Comparer"),
+                tr(
+                    "Cliquez sur deux SET de la liste (ou sur un SET, et saisissez le n° de "
+                    "l'autre)."
+                ),
+            )
             return
+        other = chosen[1] if len(chosen) >= 2 else self.compare_with.value()
         ctx = self.app.ctx
-        diffs = SetService(ctx.conn, ctx.clock, ctx.journal).compare(
-            set_id, self.compare_with.value()
-        )
+        diffs = SetService(ctx.conn, ctx.clock, ctx.journal).compare(set_id, other)
         if diffs is None:
             self.app.dialogs.info(
-                self.win, tr("Comparer"), tr("Les deux numéros doivent désigner des SET analysés.")
+                self.win,
+                tr("Comparer"),
+                tr(
+                    "Le n° {other} n'est pas un SET analysé. Cliquez sur deux SET de la liste, "
+                    "ou saisissez le n° (première colonne) d'un autre SET.",
+                    other=other,
+                ),
             )
             return
         labels = {
@@ -369,7 +384,10 @@ class SetsPage(Page):
             "only_right": tr("seulement B"),
         }
         same = sum(d.status == "same" for d in diffs)
-        text = [tr("{same} identique(s) sur {v} paramètre(s).", same=same, v=len(diffs))] + [
+        text = [
+            tr("A = SET n° {a}, B = SET n° {b}", a=set_id, b=other),
+            tr("{same} identique(s) sur {v} paramètre(s).", same=same, v=len(diffs)),
+        ] + [
             f"{labels[d.status]}  {d.name} : A={d.left} B={d.right}"
             for d in diffs
             if d.status != "same"

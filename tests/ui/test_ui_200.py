@@ -88,3 +88,20 @@ def test_icone_et_theme_sans_erreur(tmp_path: Path) -> None:
     sheet = stylesheet(PRO)
     assert "text-transform" not in sheet  # propriété inconnue de Qt
     assert PRO.accent.upper() == "#E9C46A"
+
+
+def test_aide_a_jour_et_traduite() -> None:
+    from mtlm.core.i18n import set_language
+    from mtlm.ui.pages_actions import help_html
+
+    french = help_html()
+    assert "Mes dossiers" in french and "RAR, 7z" in french
+    assert "Seules les archives ZIP" not in french  # ancien texte faux
+    try:
+        set_language("en")
+        english = help_html()
+        assert "Where to start?" in english and "Analyze everything" in english
+        set_language("es")
+        assert "¿Por dónde empezar?" in help_html()
+    finally:
+        set_language("fr")
