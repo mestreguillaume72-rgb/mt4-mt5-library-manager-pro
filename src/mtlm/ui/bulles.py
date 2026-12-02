@@ -351,6 +351,15 @@ ACTION_TIPS.update(
         "explorateur.aucun_fichiers": _AUCUN,
         "explorateur.corbeille": _CORBEILLE.format(what="fichiers"),
         "sets.corbeille": _CORBEILLE.format(what="SET"),
+        "sets.relier": "Relie vous-même le SET cliqué au robot de votre choix : tapez une partie "
+        "du nom du robot, puis cochez-le. L'association est enregistrée comme acceptée, avec son "
+        "vrai score et la preuve « Relié par vous ». Aucun fichier n'est déplacé.",
+        "sets.ranger": "Déplace (sans copie) les SET choisis à côté du robot qui leur est relié "
+        "(association acceptée) : dans le dossier du robot, ou dans un nouveau dossier au nom du "
+        "robot où le robot va aussi. Liste complète avant confirmation ; rien n'est jamais écrasé ; "
+        "un fichier modifié depuis l'analyse n'est pas déplacé.",
+        "sets.annuler_rangement": "Remet à leur place d'origine les fichiers du dernier rangement, "
+        "et retire le dossier créé s'il est resté vide.",
         "sources_mq.corbeille": _CORBEILLE.format(what="fichiers sources"),
         "robots_isoles.corbeille": "Met à la Corbeille tous les fichiers des robots cliqués "
         "(versions MQ4/MQ5, compilés EX4/EX5, SET de la famille), après confirmation ; "

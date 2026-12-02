@@ -23,12 +23,14 @@ from mtlm.app.companions import PLACEMENT_LABELS as LINK_PLACEMENTS
 from mtlm.app.deletion import DeletionService
 from mtlm.app.duplicates import DuplicateService
 from mtlm.app.families import TYPE_LABELS, FamilyService
+from mtlm.app.moves import MoveError, MoveService
 from mtlm.app.presenters import RELATION_LABELS, human_size
 from mtlm.app.risk import LEVEL_LABELS as RISK_LABELS
 from mtlm.app.risk import RiskService
 from mtlm.app.sets import (
     PLACEMENT_LABELS,
     TO_PROCESS,
+    AssociationError,
     AssociationService,
     SetService,
     certainty_label,
@@ -51,6 +53,7 @@ EVIDENCE_LABELS = {
     "crees_ensemble": "Créés ensemble (même date, petit lot de fichiers)",
     "emplacement": "Emplacement",
     "plateforme": "Plateforme MT4 / MT5",
+    "lien_manuel": "Relié par vous",
 }
 
 
@@ -144,6 +147,13 @@ class SetsPage(Page):
             self.btn("comparer", tr("Comparer"), self.compare),
             self.btn("actualiser", tr("Actualiser"), self.refresh),
         )
+        self.button_row(
+            self.btn("relier", tr("Relier le SET choisi à un robot…"), self.link_manually),
+            self.btn(
+                "ranger", tr("Ranger les SET choisis avec leur robot (déplacer)…"), self.move_sets
+            ),
+            self.btn("annuler_rangement", tr("Annuler le dernier rangement"), self.undo_move),
+        )
         self._robot_filter: int | None = None
 
     def _assoc(self) -> AssociationService:
@@ -164,6 +174,7 @@ class SetsPage(Page):
         for row in range(self.sets.rowCount()):
             item = self.sets.item(row, 0)
             if item is not None and int(item.text()) == file_id:
+                self.sets.clearSelection()  # sélection « au clic » : selectRow inverserait
                 self.sets.selectRow(row)
                 return
 
@@ -393,6 +404,176 @@ class SetsPage(Page):
             if d.status != "same"
         ]
         self.evidence.setPlainText("\n".join(text))
+
+    # ---- relier et ranger (2.2) ------------------------------------------------------------
+    def _moves(self) -> MoveService:
+        ctx = self.app.ctx
+        return MoveService(ctx.conn, ctx.clock, ctx.journal, ctx.trash)
+
+    def link_manually(self) -> None:
+        """Relie vous-même le SET choisi au robot de votre choix (association acceptée)."""
+        set_id = self._set_id()
+        title = tr("Relier à un robot")
+        if set_id is None:
+            self.app.dialogs.info(self.win, title, tr("Cliquez d'abord sur un SET."))
+            return
+        name = str(selected_value(self.sets, 1) or "").rpartition("/")[2]
+        typed = self.app.dialogs.ask_text(
+            self,
+            title,
+            tr("Nom (ou partie du nom) du robot à relier à ce SET :"),
+            name.rsplit(".", 1)[0],
+        )
+        if typed is None:
+            return
+        service = self._assoc()
+        robots = service.robot_choices(typed)
+        if not robots:
+            self.app.dialogs.info(
+                self.win,
+                title,
+                tr("Aucun robot dont le nom contient « {v} ». Essayez un nom plus court.", v=typed),
+            )
+            return
+        chosen = self.app.dialogs.choose_items(
+            self,
+            title,
+            tr("Cochez LE robot qui va avec ce SET (un seul) :"),
+            [(str(robot_id), path) for robot_id, path in robots],
+        )
+        if chosen is None:
+            return
+        if len(chosen) != 1:
+            self.app.dialogs.info(self.win, title, tr("Cochez un seul robot."))
+            return
+        try:
+            row = service.link_manually(set_id, int(chosen[0]))
+        except AssociationError as exc:
+            self.app.dialogs.error(self.win, title, str(exc))
+            return
+        self.app.status(tr("SET relié à {v} (association acceptée).", v=row.robot_path))
+        self.refresh()
+        self._select_set(set_id)
+
+    def move_sets(self) -> None:
+        """Déplace les SET choisis avec leur robot (association acceptée) : dans le dossier du
+        robot, ou dans un nouveau dossier au nom du robot. Simulation, confirmation, puis
+        déplacement ; annulable."""
+        title = tr("Ranger avec le robot")
+        set_ids = [int(v) for v in selected_values(self.sets)]
+        if not set_ids:
+            self.app.dialogs.info(self.win, title, tr("Sélectionnez un ou plusieurs SET."))
+            return
+        moves = self._moves()
+        by_robot: dict[int, list[int]] = {}
+        unlinked = 0
+        for set_id in set_ids:
+            robot = moves.accepted_robot(set_id)
+            if robot is None:
+                unlinked += 1
+            else:
+                by_robot.setdefault(robot, []).append(set_id)
+        if not by_robot:
+            self.app.dialogs.info(
+                self.win,
+                title,
+                tr(
+                    "Aucun de ces SET n'est relié à un robot. Acceptez d'abord une association "
+                    "(ou « Relier le SET choisi à un robot… »)."
+                ),
+            )
+            return
+        modes = {
+            "robot_folder": tr("Dans le dossier où se trouve déjà le robot"),
+            "new_folder": tr(
+                "Dans un nouveau dossier au nom du robot (le robot y est déplacé aussi)"
+            ),
+        }
+        chosen = self.app.dialogs.choose_items(
+            self, title, tr("Où ranger les SET ? Cochez un seul choix :"), list(modes.items())
+        )
+        if chosen is None:
+            return
+        if len(chosen) != 1:
+            self.app.dialogs.info(self.win, title, tr("Cochez un seul choix."))
+            return
+        try:
+            plans = [moves.plan(sets, robot, chosen[0]) for robot, sets in by_robot.items()]
+        except MoveError as exc:
+            self.app.dialogs.error(self.win, title, str(exc))
+            return
+        lines = []
+        for plan in plans:
+            lines.append(
+                tr("📁 {v}", v=plan.folder)
+                + (tr(" (nouveau dossier)") if plan.creates_folder else "")
+            )
+            lines += [f"   → {item.from_rel}" for item in plan.movable]
+            lines += [
+                tr("   ✗ {v} : {v2}", v=item.from_rel, v2=item.problem) for item in plan.refused
+            ]
+        count = sum(len(p.movable) for p in plans)
+        if unlinked:
+            lines.append(tr("{v} SET sans robot relié : laissés en place.", v=unlinked))
+        if not count:
+            self.app.dialogs.info(self.win, title, "\n".join(lines[:60]))
+            return
+        if not self.app.dialogs.confirm(
+            self,
+            title,
+            tr(
+                "Déplacer {v} fichier(s) (pas de copie) ? Rien n'est écrasé ; "
+                "« Annuler le dernier rangement » remet tout en place.",
+                v=count,
+            )
+            + "\n\n"
+            + "\n".join(lines[:60]),
+        ):
+            return
+        moved = 0
+        failed: list[tuple[str, str]] = []
+        for plan in plans:
+            if not plan.movable:
+                continue
+            result = moves.execute(plan)
+            moved += result.moved
+            failed += result.failed
+        report = tr("{v} fichier(s) déplacé(s).", v=moved)
+        if failed:
+            report += "\n" + "\n".join(
+                tr("✗ {v} : {v2}", v=name, v2=why) for name, why in failed[:30]
+            )
+        self.app.dialogs.info(self.win, title, report)
+        self.app.status(tr("{v} fichier(s) déplacé(s).", v=moved))
+        self.refresh()
+
+    def undo_move(self) -> None:
+        title = tr("Annuler le dernier rangement")
+        moves = self._moves()
+        batch = moves.last_batch()
+        if batch is None:
+            self.app.dialogs.info(self.win, title, tr("Aucun rangement à annuler."))
+            return
+        info = next(b for b in moves.batches() if b[0] == batch)
+        if not self.app.dialogs.confirm(
+            self,
+            title,
+            tr(
+                "Remettre à leur place les {v} fichier(s) rangés le {v2} dans « {v3} » ?",
+                v=info[3],
+                v2=info[1][:16].replace("T", " "),
+                v3=info[2],
+            ),
+        ):
+            return
+        result = moves.undo(batch)
+        report = tr("{v} fichier(s) remis à leur place.", v=result.moved)
+        if result.failed:
+            report += "\n" + "\n".join(
+                tr("✗ {v} : {v2}", v=name, v2=why) for name, why in result.failed[:30]
+            )
+        self.app.dialogs.info(self.win, title, report)
+        self.refresh()
 
 
 class FamiliesPage(Page):

@@ -31,11 +31,13 @@ from mtlm.fs.reader import ReadOnlyFile
 from mtlm.matching.associations import (
     METHOD_VERSION,
     Candidate,
+    Evidence,
     RobotInfo,
     SetInfo,
     enrich_inputs,
     evidence_detail_json,
     rank_all,
+    score_pair,
 )
 from mtlm.matching.together import creation_batches
 from mtlm.metatrader.encoding import decode_text
@@ -339,7 +341,9 @@ class AssociationService:
             ]
         )
 
-    def _robots(self, batches: dict[int, tuple[int, int]] | None = None) -> list[RobotInfo]:
+    def _robots(
+        self, batches: dict[int, tuple[int, int]] | None = None, only: int | None = None
+    ) -> list[RobotInfo]:
         batches = batches or {}
         rows = self._conn.execute(
             "SELECT f.id, f.rel_path, f.root_id, a.platform, f.content_id, f.ext"
@@ -348,6 +352,8 @@ class AssociationService:
             " WHERE s.status = 'ok' AND f.presence = 'present' AND f.in_quarantine = 0 AND"
             " (a.detected_type IN ('ea', 'indicator', 'script')"
             "  OR (f.ext IN ('ex4', 'ex5') AND a.detected_type = 'unknown'))"
+            + ("" if only is None else " AND f.id = ?"),
+            () if only is None else (only,),
         ).fetchall()
         inputs: dict[int, dict[str, tuple[str, str | None]]] = defaultdict(dict)
         for content_id, name, mql_type, default in self._conn.execute(
@@ -375,12 +381,16 @@ class AssociationService:
             )
         return robots
 
-    def _sets(self, batches: dict[int, tuple[int, int]] | None = None) -> list[SetInfo]:
+    def _sets(
+        self, batches: dict[int, tuple[int, int]] | None = None, only: int | None = None
+    ) -> list[SetInfo]:
         batches = batches or {}
         params: dict[int, dict[str, tuple[str, str | None, str]]] = defaultdict(dict)
         for file_id, name, raw, normalized, estimated in self._conn.execute(
             "SELECT file_id, name, raw_value, normalized_value, estimated_type FROM set_parameter"
-            " ORDER BY file_id, ordinal"
+            + ("" if only is None else " WHERE file_id = ?")
+            + " ORDER BY file_id, ordinal",
+            () if only is None else (only,),
         ):
             params[int(file_id)][name] = (raw, normalized, estimated)
         result = []
@@ -388,6 +398,8 @@ class AssociationService:
             "SELECT f.id, f.rel_path, f.root_id, sf.format, sf.robot_named FROM set_file sf"
             " JOIN file_record f ON f.id = sf.file_id JOIN source_root s ON s.id = f.root_id"
             " WHERE s.status = 'ok' AND f.presence = 'present' AND f.in_quarantine = 0"
+            + ("" if only is None else " AND f.id = ?"),
+            () if only is None else (only,),
         ):
             directory, _, name = str(rel_path).rpartition("/")
             result.append(
@@ -688,6 +700,89 @@ class AssociationService:
                 (limit,),
             )
         ]
+
+    def robot_choices(self, name_filter: str, limit: int = 200) -> list[tuple[int, str]]:
+        """Robots (outils) dont le chemin contient le texte donné, pour un lien manuel."""
+        like = f"%{name_filter.strip()}%"
+        return [
+            (int(r[0]), str(r[1]))
+            for r in self._conn.execute(
+                "SELECT f.id, f.rel_path FROM file_record f JOIN file_analysis a"
+                " ON a.file_id = f.id WHERE f.presence = 'present' AND f.in_quarantine = 0"
+                " AND (a.detected_type IN ('ea', 'indicator', 'script')"
+                "  OR (f.ext IN ('ex4', 'ex5') AND a.detected_type = 'unknown'))"
+                " AND f.rel_path LIKE ? ORDER BY f.name, f.rel_path LIMIT ?",
+                (like, limit),
+            )
+        ]
+
+    def link_manually(self, set_file_id: int, robot_file_id: int) -> AssociationRow:
+        """Relie vous-même un SET à un robot (2.2) : l'association est **acceptée**. Si le
+        moteur l'avait déjà proposée, c'est simplement votre accord ; sinon elle est créée
+        avec son vrai score (calculé comme d'habitude) et la preuve « relié par vous »."""
+        row = self._conn.execute(
+            "SELECT id FROM association WHERE robot_file_id = ? AND set_file_id = ?",
+            (robot_file_id, set_file_id),
+        ).fetchone()
+        if row is not None:
+            return self.decide(int(row[0]), "accepted")
+        sets = self._sets(only=set_file_id)
+        robots = self._robots(only=robot_file_id)
+        if not sets:
+            raise AssociationError(tr("Ce SET n'est pas disponible (absent ou en quarantaine)."))
+        if not robots:
+            raise AssociationError(
+                tr("Ce fichier n'est pas un robot disponible (absent ou en quarantaine).")
+            )
+        robot = enrich_inputs(robots, sets)[0]
+        candidate = score_pair(robot, sets[0])
+        level = candidate.level if candidate.level in LEVEL_LABELS else "a_verifier"
+        now = iso_utc(self._clock.now())
+        evidence = [
+            *candidate.evidence,
+            Evidence(
+                "lien_manuel",
+                0.0,
+                1.0,
+                "pour",
+                {"explication": "relié par vous (choix manuel, le score reste celui calculé)"},
+            ),
+        ]
+        with transaction(self._conn):
+            association_id = int(
+                self._conn.execute(
+                    "INSERT INTO association(robot_file_id, set_file_id, score, level,"
+                    " engine_version, computed_at, user_decision, decided_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, 'accepted', ?)",
+                    (
+                        robot_file_id,
+                        set_file_id,
+                        candidate.score,
+                        level,
+                        METHOD_VERSION,
+                        now,
+                        now,
+                    ),
+                ).lastrowid
+                or 0
+            )
+            self._conn.executemany(
+                "INSERT INTO association_evidence(association_id, kind, weight, value, polarity,"
+                " detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (association_id, e.kind, e.weight, e.value, e.polarity, evidence_detail_json(e))
+                    for e in evidence
+                ],
+            )
+        self._journal.append(
+            ACTOR_USER,
+            "association.manual_link",
+            f"association={association_id}",
+            details={"robot": robot_file_id, "set": set_file_id, "score": candidate.score},
+        )
+        return next(
+            a for a in self.find(set_file_id=set_file_id, limit=1000) if a.id == association_id
+        )
 
     def decide(self, association_id: int, decision: str) -> AssociationRow:
         if decision not in ("accepted", "rejected", "none"):

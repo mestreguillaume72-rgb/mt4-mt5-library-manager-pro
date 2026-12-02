@@ -51,6 +51,8 @@ EXPECTED_TABLES = {
     "quarantine_entry",
     "organize_plan",
     "organize_item",
+    "move_batch",
+    "move_entry",
     "audit_event",
     "setting",
     "schema_migration",

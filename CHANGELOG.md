@@ -1,5 +1,35 @@
 # Changelog
 
+## [2.2.0] — Relier un SET à son robot et le ranger avec lui (déplacement)
+
+### Nouveau (page « Robots et SET »)
+- **« Relier le SET choisi à un robot… »** : vous tapez une partie du nom du robot, vous
+  cochez le bon, et le lien est enregistré comme **accepté**. Si le moteur l'avait déjà
+  proposé, c'est simplement votre accord ; sinon il est créé avec son vrai score et la
+  preuve « Relié par vous ». Un nouveau calcul des associations garde votre lien.
+- **« Ranger les SET choisis avec leur robot (déplacer)… »** : les SET reliés à un robot
+  (association acceptée) sont **déplacés**, pas copiés, au choix :
+  - dans le dossier où se trouve déjà le robot ;
+  - dans un **nouveau dossier au nom du robot**, créé à côté de lui : le robot, son fichier
+    compilé ou source du même nom et les SET y vont ensemble (si le robot est déjà dans un
+    dossier à son nom, ce dossier est utilisé).
+- **« Annuler le dernier rangement »** : chaque fichier revient à sa place d'origine, et le
+  dossier créé est retiré s'il est resté vide.
+
+### Sûreté
+- Liste complète (d'où → vers où) et motifs des refus **avant** confirmation.
+- **Jamais d'écrasement** : un fichier du même nom à l'arrivée n'est pas déplacé.
+- Un fichier modifié depuis l'analyse, absent ou en quarantaine n'est pas déplacé.
+- Même disque : simple renommage, le contenu n'est ni lu ni réécrit. Vers un autre disque :
+  copie vérifiée par empreinte, puis l'original va **à la Corbeille** (jamais supprimé).
+- Les fichiers gardent leur numéro dans l'index : associations, décisions et analyses
+  suivent ; une nouvelle analyse les retrouve à leur nouvelle place, sans doublon.
+- Chaque rangement et chaque annulation sont inscrits au journal d'audit.
+
+### Corrigé
+- Afficher un SET depuis le détail d'un fichier pouvait le désélectionner au lieu de le
+  sélectionner (sélection « au clic »).
+
 ## [2.1.0] — Analyse sur tous les cœurs, et encore plus d'or et de néon
 
 ### Plus rapide (résultats identiques)
