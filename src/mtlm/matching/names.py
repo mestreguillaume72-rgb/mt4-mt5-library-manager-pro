@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 _VERSION_RE = re.compile(r"(?:^|[\s_\-.(\[])v?(\d+(?:[._]\d+)+)(?=$|[\s_\-)\]])", re.I)
 _VERSION_SIMPLE_RE = re.compile(r"(?:^|[\s_\-(\[])v(\d+)(?=$|[\s_\-)\]])", re.I)
@@ -33,6 +34,7 @@ def version_in_name(file_name: str) -> str | None:
     return match.group(1).replace("_", ".") if match else None
 
 
+@lru_cache(maxsize=262144)  # appelée des millions de fois sur les mêmes noms (associations)
 def logical_key(file_name: str) -> str:
     """Clé d'identité logique : minuscules, sans accents, sans version ni « copie »."""
     base = stem(file_name)

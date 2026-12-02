@@ -30,12 +30,11 @@ from mtlm.fs.reader import ReadOnlyFile
 from mtlm.matching.associations import (
     METHOD_VERSION,
     Candidate,
+    CandidateIndex,
     RobotInfo,
     SetInfo,
     enrich_inputs,
-    rank_candidates,
 )
-from mtlm.matching.names import logical_key
 from mtlm.matching.together import creation_batches
 from mtlm.metatrader.encoding import decode_text
 from mtlm.setfiles.parser import ParamDiff, SetDocument, compare_sets, parse_set, robot_named
@@ -409,39 +408,13 @@ class AssociationService:
         summary = AssociationSummary(
             job_id=job_id, state="running", sets=len(sets), robots=len(robots)
         )
-        by_param: dict[str, list[RobotInfo]] = defaultdict(list)
-        by_key: dict[str, list[RobotInfo]] = defaultdict(list)
-        by_dir: dict[tuple[int, str], list[RobotInfo]] = defaultdict(list)
-        by_batch: dict[int, list[RobotInfo]] = defaultdict(list)
-        for robot in robots:
-            for name in robot.inputs:
-                by_param[name].append(robot)
-            by_key[logical_key(robot.name)].append(robot)
-            by_dir[(robot.root_id, robot.directory)].append(robot)
-            if robot.batch is not None:
-                by_batch[robot.batch[0]].append(robot)
+        index = CandidateIndex(robots)
         levels: dict[str, int] = defaultdict(int)
         for start in range(0, len(sets), 200):
             ctl.checkpoint()
             with transaction(self._conn):
                 for set_info in sets[start : start + 200]:
-                    candidates: dict[int, RobotInfo] = {}
-                    for name in set_info.params:
-                        for robot in by_param.get(name, ()):
-                            candidates[robot.file_id] = robot
-                    key = logical_key(set_info.name)
-                    for length in range(3, len(key) + 1):
-                        for robot in by_key.get(key[:length], ()):
-                            candidates[robot.file_id] = robot
-                    for robot in by_dir.get((set_info.root_id, set_info.directory), ()):
-                        candidates[robot.file_id] = robot
-                    if set_info.named_robot:
-                        for robot in by_key.get(logical_key(set_info.named_robot), ()):
-                            candidates[robot.file_id] = robot
-                    if set_info.batch is not None:
-                        for robot in by_batch.get(set_info.batch[0], ()):
-                            candidates[robot.file_id] = robot
-                    ranked = rank_candidates(set_info, list(candidates.values()))
+                    ranked = index.rank(set_info)
                     summary.decisions_kept += self._save(set_info, ranked)
                     if not ranked:
                         summary.orphans += 1

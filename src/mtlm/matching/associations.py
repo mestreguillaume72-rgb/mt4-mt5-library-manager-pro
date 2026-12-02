@@ -24,8 +24,10 @@ Version 2 (1.3.0), indices « faits pour aller ensemble » :
 
 from __future__ import annotations
 
+import bisect
 import difflib
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from mtlm.matching.names import logical_key
@@ -336,7 +338,11 @@ def enrich_inputs(robots: list[RobotInfo], sets: list[SetInfo]) -> list[RobotInf
     """Robots **seulement compilés** (EX4/EX5, aucun MQ4/MQ5 du même nom nulle part) : on
     emprunte les noms de paramètres aux SET déjà rangés avec ce robot (même dossier ou juste
     en dessous, quand le dossier ne contient que ce robot ou que le SET porte son nom). Un
-    SET en vrac peut alors être relié par ses paramètres, même sans code source."""
+    SET en vrac peut alors être relié par ses paramètres, même sans code source.
+
+    1.9.4 : les SET sont indexés par dossier (et par dossier parent, jusqu'à 2 niveaux) ;
+    on ne parcourt plus tous les SET pour chaque robot (cela prenait des heures sur un
+    grand disque)."""
     from dataclasses import replace
 
     sources: dict[tuple[str, str], dict[str, tuple[str, str | None]]] = {}
@@ -346,9 +352,41 @@ def enrich_inputs(robots: list[RobotInfo], sets: list[SetInfo]) -> list[RobotInf
     by_dir: dict[tuple[int, str], set[str]] = {}
     for robot in robots:
         by_dir.setdefault((robot.root_id, robot.directory), set()).add(logical_key(robot.name))
+    # SET rangés dans un dossier ou jusqu'à 2 niveaux en dessous, dans l'ordre d'origine,
+    # avec leurs clés de nom triées (pour trouver vite les SET « au nom du robot »).
+    under: dict[tuple[int, str], list[tuple[int, SetInfo]]] = defaultdict(list)
+    for position, set_info in enumerate(sets):
+        if not set_info.params:
+            continue
+        parts = set_info.directory.split("/")
+        for depth in range(min(3, len(parts))):
+            parent = "/".join(parts[: len(parts) - depth])
+            under[(set_info.root_id, parent)].append((position, set_info))
+    named_index: dict[tuple[int, str], tuple[list[str], list[int], dict[str, list[int]]]] = {}
+
+    def named_sets(folder: tuple[int, str], key: str) -> list[SetInfo]:
+        """SET du dossier dont le nom vaut celui du robot (même clé, ou l'une commence
+        par l'autre : exactement la règle « similarité 1,0 » de :func:`name_similarity`)."""
+        if folder not in named_index:
+            keyed = sorted((logical_key(si.name), pos) for pos, si in under[folder])
+            exact: dict[str, list[int]] = defaultdict(list)
+            for k, pos in keyed:
+                exact[k].append(pos)
+            named_index[folder] = ([k for k, _ in keyed], [pos for _, pos in keyed], exact)
+        keys, positions, exact = named_index[folder]
+        if not key:
+            return []
+        chosen: set[int] = set()
+        start = bisect.bisect_left(keys, key)
+        stop = bisect.bisect_left(keys, key + "\U0010ffff")
+        chosen.update(positions[start:stop])  # la clé du SET commence par celle du robot
+        for length in range(1, len(key)):
+            chosen.update(exact.get(key[:length], ()))  # celle du robot commence par la sienne
+        return [sets[pos] for pos in sorted(chosen)]
+
     result = []
     for robot in robots:
-        if robot.inputs:
+        if robot.inputs or not robot.directory:
             result.append(robot)
             continue
         if identity_of(robot) in sources:
@@ -357,20 +395,18 @@ def enrich_inputs(robots: list[RobotInfo], sets: list[SetInfo]) -> list[RobotInf
             result.append(robot)
             continue
         key = logical_key(robot.name)
-        alone = by_dir.get((robot.root_id, robot.directory), set()) == {key}
+        folder = (robot.root_id, robot.directory)
+        alone = by_dir.get(folder, set()) == {key}
+        if alone:
+            chosen = [si for _, si in under.get(folder, ())]
+        elif folder in under:
+            chosen = named_sets(folder, key)
+        else:
+            chosen = []
         names: dict[str, tuple[str, str | None]] = {}
-        for set_info in sets:
-            if set_info.root_id != robot.root_id or not set_info.params:
-                continue
-            inside = set_info.directory == robot.directory or (
-                set_info.directory.startswith(robot.directory + "/")
-                and set_info.directory.count("/") - robot.directory.count("/") <= 2
-            )
-            if not inside or not robot.directory:
-                continue
-            if alone or name_similarity(robot.name, set_info.name) >= 1.0:
-                for param in set_info.params:
-                    names.setdefault(param, ("", None))
+        for set_info in chosen:
+            for param in set_info.params:
+                names.setdefault(param, ("", None))
         if len(names) >= 3:
             result.append(replace(robot, inputs=names, inputs_origin="set_range"))
         else:
@@ -383,11 +419,90 @@ def identity_of(robot: RobotInfo) -> tuple[str, str]:
     return logical_key(robot.name), robot.platform
 
 
-def rank_candidates(set_info: SetInfo, robots: list[RobotInfo], limit: int = 5) -> list[Candidate]:
-    scored = [score_pair(r, set_info) for r in robots]
-    kept = sorted(
-        (c for c in scored if c.level != "none"), key=lambda c: (-c.score, c.robot.file_id)
+def _rank_key(candidate: Candidate) -> tuple[float, int]:
+    return -candidate.score, candidate.robot.file_id
+
+
+def _upper_bound(
+    robot: RobotInfo, set_info: SetInfo, r_key: str, s_key: str, named_key: str | None
+) -> float:
+    """Majorant **sûr** du score de :func:`score_pair`, calculé sans les opérations coûteuses
+    (comparaison de noms, preuves). Sert à ne pas calculer le score des candidats qui ne
+    peuvent pas entrer dans le classement : le résultat reste exactement le même."""
+    total = 0.0
+    keys = set_info.params
+    if robot.inputs:
+        common = len(keys.keys() & robot.inputs.keys())
+        if keys:
+            total += WEIGHTS["coverage"] * (
+                0.75 * common / len(keys) + 0.25 * common / len(robot.inputs)
+            )
+            total -= PENALTY_UNKNOWN * (len(keys) - common) / len(keys)
+        if common:
+            total += WEIGHTS["types"] + WEIGHTS["defaults"]
+    if not r_key or not s_key:
+        similarity = 0.0
+    elif s_key == r_key or s_key.startswith(r_key) or r_key.startswith(s_key):
+        similarity = 1.0
+    elif r_key in s_key:
+        similarity = 0.85
+    else:  # majorant du ratio de difflib : 2·min(a, b) / (a + b)
+        similarity = 0.8 * 2 * min(len(r_key), len(s_key)) / (len(r_key) + len(s_key))
+    if named_key is not None:
+        named = bool(r_key and named_key) and (
+            named_key == r_key or named_key.startswith(r_key) or r_key.startswith(named_key)
+        )
+        similarity = 1.0 if named else similarity * 0.5
+    total += WEIGHTS["name"] * similarity
+    location, _label = location_score(robot, set_info)
+    if robot.batch is not None and robot.batch == set_info.batch:
+        location = max(location, 0.7)
+    total += WEIGHTS["location"] * location
+    if set_info.format == "unknown" or robot.platform == "unknown":
+        total += WEIGHTS["platform"] * 0.5
+    elif set_info.format == robot.platform:
+        total += WEIGHTS["platform"]
+    return total + 0.1  # marge d'arrondi (le score est arrondi au dixième)
+
+
+def rank_candidates(
+    set_info: SetInfo,
+    robots: list[RobotInfo],
+    limit: int = 5,
+    keys: dict[str, str] | None = None,
+) -> list[Candidate]:
+    """Les ``limit`` meilleurs robots pour ce SET, avec l'ambiguïté signalée.
+
+    1.9.4 : les candidats sont examinés du plus prometteur au moins prometteur (selon un
+    majorant de leur score) et l'examen s'arrête dès qu'aucun candidat restant ne peut plus
+    changer le classement ni l'ambiguïté. Le résultat est identique à l'examen complet."""
+    keys = {} if keys is None else keys
+
+    def key_of(name: str) -> str:
+        value = keys.get(name)
+        if value is None:
+            value = keys[name] = logical_key(name)
+        return value
+
+    s_key = key_of(set_info.name)
+    named_key = key_of(set_info.named_robot) if set_info.named_robot else None
+    bounded = sorted(
+        ((_upper_bound(r, set_info, key_of(r.name), s_key, named_key), r) for r in robots),
+        key=lambda item: (-item[0], item[1].file_id),
     )
+    kept: list[Candidate] = []
+    for bound, robot in bounded:
+        if bound < MIN_SCORE:
+            break
+        if (
+            len(kept) >= limit
+            and bound < kept[limit - 1].score
+            and (bound < kept[0].score - AMBIGUITY_GAP or bound < 50)
+        ):
+            break
+        candidate = score_pair(robot, set_info)
+        if candidate.level != "none":
+            bisect.insort(kept, candidate, key=_rank_key)
     if len(kept) >= 2:
         best = kept[0]
         rivals = [
@@ -414,3 +529,87 @@ def rank_candidates(set_info: SetInfo, robots: list[RobotInfo], limit: int = 5) 
                     )
                 )
     return kept[:limit]
+
+
+#: Un nom de paramètre présent dans plus de robots que cela (« Lots », « MagicNumber »…) ne
+#: sert pas à **trouver** des candidats (il en donnerait des milliers) ; il compte toujours
+#: dans le score. Au moins 200, ou 2 % des robots sur une grande bibliothèque.
+COMMON_PARAM_MIN = 200
+#: Nombre de robots retenus par SET sur les paramètres partagés (les plus nombreux d'abord).
+PARAM_CANDIDATES = 100
+#: Dans un dossier qui contient plus de robots que cela (un « Experts » avec des milliers de
+#: robots), être dans le même dossier n'est plus un indice pour **trouver** des candidats :
+#: ils sont trouvés par leurs paramètres ou leur nom. L'emplacement compte toujours au score.
+DIR_CANDIDATES_MAX = 50
+
+
+class CandidateIndex:
+    """Index des robots pour trouver vite les candidats d'un SET (1.9.4).
+
+    Candidats : robots qui partagent le plus de paramètres peu courants avec le SET, robots
+    au nom proche, du même dossier, nommés dans l'en-tête du SET ou « créés ensemble »."""
+
+    def __init__(self, robots: list[RobotInfo]) -> None:
+        self.keys: dict[str, str] = {}
+        self._by_param: dict[str, list[RobotInfo]] = defaultdict(list)
+        self._by_key: dict[str, list[RobotInfo]] = defaultdict(list)
+        self._by_dir: dict[tuple[int, str], list[RobotInfo]] = defaultdict(list)
+        self._by_batch: dict[int, list[RobotInfo]] = defaultdict(list)
+        for robot in robots:
+            for name in robot.inputs:
+                self._by_param[name].append(robot)
+            self._by_key[self._key(robot.name)].append(robot)
+            self._by_dir[(robot.root_id, robot.directory)].append(robot)
+            if robot.batch is not None:
+                self._by_batch[robot.batch[0]].append(robot)
+        self._common = max(COMMON_PARAM_MIN, len(robots) // 50)
+
+    def _key(self, name: str) -> str:
+        value = self.keys.get(name)
+        if value is None:
+            value = self.keys[name] = logical_key(name)
+        return value
+
+    def candidates(self, set_info: SetInfo) -> list[RobotInfo]:
+        found: dict[int, RobotInfo] = {}
+        counts: dict[int, int] = defaultdict(int)
+        robots: dict[int, RobotInfo] = {}
+        common: list[list[RobotInfo]] = []
+        for name in set_info.params:
+            listed = self._by_param.get(name)
+            if not listed:
+                continue
+            if len(listed) > self._common:
+                common.append(listed)
+                continue
+            for robot in listed:
+                counts[robot.file_id] += 1
+                robots[robot.file_id] = robot
+        if not counts and common and sum(len(c) for c in common) <= 20 * self._common:
+            # SET fait seulement de paramètres très courants : on les compte quand même,
+            # tant que cela reste raisonnable.
+            for listed in common:
+                for robot in listed:
+                    counts[robot.file_id] += 1
+                    robots[robot.file_id] = robot
+        best = sorted(counts, key=lambda f: (-counts[f], f))[:PARAM_CANDIDATES]
+        for file_id in best:
+            found[file_id] = robots[file_id]
+        key = self._key(set_info.name)
+        for length in range(3, len(key) + 1):
+            for robot in self._by_key.get(key[:length], ()):
+                found[robot.file_id] = robot
+        same_dir = self._by_dir.get((set_info.root_id, set_info.directory), ())
+        if len(same_dir) <= DIR_CANDIDATES_MAX:
+            for robot in same_dir:
+                found[robot.file_id] = robot
+        if set_info.named_robot:
+            for robot in self._by_key.get(self._key(set_info.named_robot), ()):
+                found[robot.file_id] = robot
+        if set_info.batch is not None:
+            for robot in self._by_batch.get(set_info.batch[0], ()):
+                found[robot.file_id] = robot
+        return list(found.values())
+
+    def rank(self, set_info: SetInfo, limit: int = 5) -> list[Candidate]:
+        return rank_candidates(set_info, self.candidates(set_info), limit, self.keys)
