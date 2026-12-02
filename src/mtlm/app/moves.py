@@ -100,7 +100,7 @@ class _Record:
 
 
 def _join(root: str, rel: bytes) -> bytes:
-    return os.path.join(os.fsencode(root), rel)
+    return os.path.normpath(os.path.join(os.fsencode(root), rel))
 
 
 class MoveService:
@@ -199,14 +199,15 @@ class MoveService:
         plan = MovePlan(
             robot_file_id,
             mode,
-            os.path.join(robot.root_path, folder_rel),
+            os.path.normpath(os.path.join(robot.root_path, folder_rel)),
             folder_path,
             creates and not os.path.isdir(folder_path),
         )
         targets: set[bytes] = set()
         for role, record in movers:
-            name = os.path.basename(record.rel_path_bytes)
-            to_rel_bytes = os.path.join(folder_bytes, name) if folder_bytes else name
+            # l'index note les chemins avec « / » sur tous les systèmes (Windows compris)
+            name = record.rel_path_bytes.rpartition(b"/")[2]
+            to_rel_bytes = folder_bytes + b"/" + name if folder_bytes else name
             to_rel = os.fsdecode(to_rel_bytes)
             target = _join(robot.root_path, to_rel_bytes)
             source = _join(record.root_path, record.rel_path_bytes)
