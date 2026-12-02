@@ -49,7 +49,7 @@ def backup_database(conn: sqlite3.Connection, backups_dir: Path, clock: Clock, l
             dest.close()
         check = sqlite3.connect(partial)
         try:
-            if not integrity_ok(check):
+            if not integrity_ok(check, quick=True):
                 raise BackupError(f"Sauvegarde corrompue : {partial}")
             if user_version(check) != source_version:
                 raise BackupError("Version de schéma différente dans la sauvegarde")

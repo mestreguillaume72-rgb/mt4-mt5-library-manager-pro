@@ -76,7 +76,7 @@ def test_sauvegarde_corrompue_refusee(
     tmp_path: Path, clock: FixedClock, make_db: MakeDb, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     conn = make_db(tmp_path / "db.sqlite", clock, "v1")
-    monkeypatch.setattr(backup_module, "integrity_ok", lambda _c: False)
+    monkeypatch.setattr(backup_module, "integrity_ok", lambda _c, **_k: False)
     with pytest.raises(BackupError, match="corrompue"):
         backup_database(conn, tmp_path / "bk", clock, "x")
     assert list((tmp_path / "bk").iterdir()) == []  # aucun fichier douteux laissé
@@ -138,7 +138,7 @@ def test_inspection_integrite_en_echec(
 ) -> None:
     conn = make_db(tmp_path / "db.sqlite", clock, "v")
     saved = backup_database(conn, tmp_path / "bk", clock, "x")
-    monkeypatch.setattr(backup_module, "integrity_ok", lambda _c: False)
+    monkeypatch.setattr(backup_module, "integrity_ok", lambda _c, **_k: False)
     with pytest.raises(BackupError, match="corrompue"):
         inspect_backup(saved)
 

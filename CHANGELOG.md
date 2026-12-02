@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.2.1] — Premier lancement après une mise à jour : une fenêtre au lieu d'une icône qui rebondit
+
+### Corrigé
+- Au premier lancement d'une nouvelle version qui met à jour la base, l'application faisait
+  d'abord une **sauvegarde de sécurité complète** de la base, sans rien afficher : sur une
+  très grande bibliothèque, l'icône rebondissait plusieurs minutes et l'application semblait
+  ne pas s'ouvrir. Une fenêtre « Mise à jour de votre bibliothèque » s'affiche maintenant,
+  avec le temps écoulé, pendant la sauvegarde et la mise à jour.
+- La vérification de la sauvegarde utilise le contrôle rapide de SQLite (structure de
+  chaque page) : environ deux fois plus rapide, la sauvegarde reste vérifiée.
+
 ## [2.2.0] — Relier un SET à son robot et le ranger avec lui (déplacement)
 
 ### Nouveau (page « Robots et SET »)

@@ -62,8 +62,11 @@ def analysis_writes(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA synchronous = FULL")
 
 
-def integrity_ok(conn: sqlite3.Connection) -> bool:
-    row = conn.execute("PRAGMA integrity_check").fetchone()
+def integrity_ok(conn: sqlite3.Connection, *, quick: bool = False) -> bool:
+    """Contrôle d'intégrité. ``quick`` : structure de chaque page vérifiée (« quick_check »),
+    sans recouper chaque index avec sa table — plusieurs fois plus rapide sur une grande base
+    (vérification d'une sauvegarde, copie page à page faite par SQLite lui-même)."""
+    row = conn.execute("PRAGMA quick_check" if quick else "PRAGMA integrity_check").fetchone()
     return row is not None and row[0] == "ok"
 
 

@@ -56,6 +56,30 @@ class AppContext:
         self.close()
 
 
+def migration_pending(paths: AppPaths) -> bool:
+    """La base existante doit être mise à jour par cette version (sauvegarde de sécurité
+    d'abord : peut prendre plusieurs minutes sur une très grande bibliothèque)."""
+    if not paths.database.exists():
+        return False
+    try:
+        conn = connect(paths.database)
+    except sqlite3.Error:
+        return False
+    try:
+        migrator = Migrator(conn, clock=SystemClock(), app_version=__version__)
+        return bool(migrator.status().pending)
+    except Exception:  # l'ouverture normale montrera la vraie erreur
+        return False
+    finally:
+        conn.close()
+
+
+def prepare_database(paths: AppPaths) -> None:
+    """Met la base à jour (sauvegarde + migrations) sur une connexion à part : l'interface
+    peut montrer la progression pendant ce temps."""
+    open_app(paths, recover=False).close()
+
+
 def open_app(paths: AppPaths, clock: Clock | None = None, *, recover: bool = True) -> AppContext:
     """Prépare les dossiers de l'application, ouvre la base et applique les migrations.
 

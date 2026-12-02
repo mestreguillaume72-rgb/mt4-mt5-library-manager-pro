@@ -6,11 +6,12 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtWidgets import QApplication
 
 from mtlm import APP_NAME, __version__
-from mtlm.app.context import open_app
+from mtlm.app.context import migration_pending, open_app, prepare_database
 from mtlm.core.clock import Clock
 from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import tr
@@ -215,6 +216,56 @@ def autotest(source: Path, report: Path | None = None) -> int:
     return 0 if ok else 1
 
 
+def update_database_with_progress(qt_app: Any, paths: AppPaths) -> None:
+    """Mise à jour de la base après une nouvelle version (2.2.1) : une fenêtre l'annonce
+    pendant la sauvegarde de sécurité, au lieu d'une icône qui rebondit sans rien montrer."""
+    import threading
+    import time
+
+    from PySide6.QtWidgets import QLabel, QProgressBar, QVBoxLayout, QWidget
+
+    panel = QWidget()
+    panel.setWindowTitle(APP_NAME)
+    layout = QVBoxLayout(panel)
+    label = QLabel(
+        tr(
+            "Mise à jour de votre bibliothèque pour la version {v}.\n\n"
+            "Une sauvegarde de sécurité de la base est faite d'abord : sur une très grande "
+            "bibliothèque, cela peut prendre plusieurs minutes. Ne fermez pas l'application.",
+            v=__version__,
+        )
+    )
+    label.setWordWrap(True)
+    layout.addWidget(label)
+    bar = QProgressBar()
+    bar.setRange(0, 0)  # en cours, durée inconnue
+    layout.addWidget(bar)
+    elapsed = QLabel("")
+    layout.addWidget(elapsed)
+    panel.resize(520, 180)
+    panel.show()
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            prepare_database(paths)
+        except BaseException as exc:  # rendu au fil principal
+            errors.append(exc)
+
+    worker = threading.Thread(target=work, name="mise-a-jour-base", daemon=True)
+    start = time.monotonic()
+    worker.start()
+    while worker.is_alive():
+        qt_app.processEvents()
+        seconds = int(time.monotonic() - start)
+        elapsed.setText(tr("Temps écoulé : {m} min {s:02d} s", m=seconds // 60, s=seconds % 60))
+        worker.join(0.05)
+    panel.close()
+    panel.deleteLater()
+    if errors:
+        raise errors[0]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(argv if argv is not None else sys.argv)
     if "--autotest" in args:
@@ -237,8 +288,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     qt_app.setApplicationName(APP_NAME)
     apply_theme(qt_app)  # type: ignore[arg-type]
     qt_app.setApplicationVersion(__version__)
+    paths = default_paths()
     try:
-        window = build_window(default_paths())
+        if migration_pending(paths):
+            update_database_with_progress(qt_app, paths)
+        window = build_window(paths)
     except MtlmError as exc:
         from PySide6.QtWidgets import QMessageBox
 
