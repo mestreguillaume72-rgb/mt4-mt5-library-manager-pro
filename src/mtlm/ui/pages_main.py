@@ -41,7 +41,8 @@ from mtlm.app.scan import ScanService
 from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
 from mtlm.core.i18n import tr
-from mtlm.ui.base import fill_table, make_table, selected_value, selected_values
+from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
+from mtlm.ui.fx import NeonLine
 from mtlm.ui.theme import glow
 from mtlm.ui.window import MainWindow, UiApp
 
@@ -62,6 +63,7 @@ class Page(QWidget):
         heading = QLabel(tr(self.title))
         heading.setObjectName("pageTitle")
         self.layout_.addWidget(heading)
+        self.layout_.addWidget(NeonLine())
         if self.subtitle:
             sub = QLabel(tr(self.subtitle))
             sub.setObjectName("pageSubtitle")
@@ -79,11 +81,11 @@ class Page(QWidget):
             raise RuntimeError(tr("fenêtre principale non initialisée"))
         return self.app.window
 
-    def button_row(self, *buttons: QWidget) -> QHBoxLayout:
-        row = QHBoxLayout()
+    def button_row(self, *buttons: QWidget) -> FlowLayout:
+        """Boutons côte à côte ; ils passent à la ligne si la fenêtre est étroite."""
+        row = FlowLayout()
         for button in buttons:
             row.addWidget(button)
-        row.addStretch(1)
         self.layout_.addLayout(row)
         return row
 

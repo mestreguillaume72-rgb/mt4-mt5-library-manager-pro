@@ -157,6 +157,30 @@ class SettingsService:
             details={"avant": previous, "apres": code},
         )
 
+    #: Animations de l'interface (thème Dubaï 2050), à couper sur un vieil ordinateur.
+    ANIMATIONS_KEY = "interface.animations"
+
+    def animations(self) -> bool:
+        row = self._conn.execute(
+            "SELECT value_json FROM setting WHERE key = ?", (self.ANIMATIONS_KEY,)
+        ).fetchone()
+        return bool(json.loads(row[0])) if row else True
+
+    def set_animations(self, enabled: bool) -> None:
+        previous = self.animations()
+        with transaction(self._conn):
+            self._conn.execute(
+                "INSERT INTO setting(key, value_json) VALUES (?, ?) ON CONFLICT(key)"
+                " DO UPDATE SET value_json = excluded.value_json",
+                (self.ANIMATIONS_KEY, json.dumps(bool(enabled))),
+            )
+        self._journal.append(
+            ACTOR_USER,
+            "settings.set",
+            self.ANIMATIONS_KEY,
+            details={"avant": previous, "apres": bool(enabled)},
+        )
+
     def set(self, key: str, value: float) -> float:
         spec = SPECS.get(key)
         if spec is None:

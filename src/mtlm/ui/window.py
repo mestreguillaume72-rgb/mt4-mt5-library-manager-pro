@@ -25,6 +25,7 @@ from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
 from mtlm.ui.base import ActionRegistry, Dialogs, TaskFunction, TaskRunner
+from mtlm.ui.fx import Backdrop, Skyline
 from mtlm.ui.theme import app_icon
 
 
@@ -193,6 +194,7 @@ class MainWindow(QMainWindow):
         left.addWidget(safe)
         left.addSpacing(6)
         left.addWidget(self.sidebar, 1)
+        left.addWidget(Skyline())
         version = QLabel(tr("Version {version}", version=__version__))
         version.setObjectName("brandSub")
         left.addWidget(version)
@@ -202,7 +204,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(side)
-        content = QWidget()
+        content = Backdrop()
         content.setObjectName("content")
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(36, 30, 36, 22)

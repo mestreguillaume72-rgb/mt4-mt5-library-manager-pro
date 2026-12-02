@@ -39,6 +39,7 @@ def french_by_default(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from mtlm.core.i18n import set_language
 
     monkeypatch.setenv("MTLM_LANGUE", "fr")
+    monkeypatch.setenv("MTLM_ANIMATIONS", "0")
     set_language("fr")
     yield
     set_language("fr")

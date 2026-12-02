@@ -74,6 +74,13 @@ def build_window(
 
         chosen = best_language(QLocale.system().name())
     set_language(chosen)
+    from mtlm.ui.fx import set_animations
+
+    # MTLM_ANIMATIONS=0 : animations coupées (tests, diagnostic) ; sinon le réglage.
+    forced = os.environ.get("MTLM_ANIMATIONS")
+    set_animations(
+        forced != "0" if forced is not None else SettingsService(ctx.conn, ctx.journal).animations()
+    )
     app = UiApp(ctx, dialogs or QtDialogs(), clock)
     return MainWindow(app, list(PAGES))
 

@@ -33,6 +33,7 @@ from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import LANGUAGES, set_language, tr
 from mtlm.core.i18n import language as current_language
 from mtlm.ui.base import fill_table, make_table, selected_value, selected_values
+from mtlm.ui.fx import animations_enabled, set_animations
 from mtlm.ui.pages_main import Page, two_columns
 from mtlm.ui.window import UiApp
 
@@ -888,6 +889,18 @@ class SettingsPage(Page):
         self.language.currentIndexChanged.connect(lambda _i: self.change_language())
         language_row.addWidget(QLabel(tr("🌐 Langue de l'application")))
         language_row.addWidget(self.language)
+        language_row.addSpacing(24)
+        self.animations = QCheckBox(tr("✨ Animations (à couper sur un ordinateur ancien)"))
+        self.animations.setObjectName("parametres.animations")
+        self.animations.setToolTip(
+            tr(
+                "Tours qui scintillent, lignes lumineuses, boutons qui respirent. Coupez-les si "
+                "l'ordinateur est lent : l'application reste identique, sans mouvement."
+            )
+        )
+        self.animations.setChecked(animations_enabled())
+        self.animations.toggled.connect(self.change_animations)
+        language_row.addWidget(self.animations)
         language_row.addStretch(1)
         self.layout_.addLayout(language_row)
         form = QFormLayout()
@@ -932,6 +945,11 @@ class SettingsPage(Page):
     def refresh(self) -> None:
         for key, value in self._service().all().items():
             self.fields[key].setValue(value)  # type: ignore[arg-type]
+
+    def change_animations(self, enabled: bool) -> None:
+        SettingsService(self.conn, self.app.ctx.journal).set_animations(enabled)
+        set_animations(enabled)
+        self.app.status(tr("Animations activées.") if enabled else tr("Animations coupées."))
 
     def change_language(self) -> None:
         """Nouvelle langue : enregistrée, puis toute l'interface est reconstruite."""
