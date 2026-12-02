@@ -56,3 +56,11 @@ def integrity_ok(conn: sqlite3.Connection) -> bool:
 def user_version(conn: sqlite3.Connection) -> int:
     row = conn.execute("PRAGMA user_version").fetchone()
     return int(row[0]) if row else 0
+
+
+def database_version(conn: sqlite3.Connection) -> tuple[int, str, int, int]:
+    """Change dès que la base change, par cette connexion ou par une autre (tâche de fond) :
+    sert à ne pas recalculer ni réafficher ce qui n'a pas bougé."""
+    name = str(conn.execute("PRAGMA database_list").fetchone()[2])
+    changed_elsewhere = int(conn.execute("PRAGMA data_version").fetchone()[0])
+    return id(conn), name, changed_elsewhere, conn.total_changes

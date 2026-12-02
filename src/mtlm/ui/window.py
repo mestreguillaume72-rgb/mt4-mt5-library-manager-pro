@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from mtlm import APP_NAME, __version__
-from mtlm.app.context import AppContext
+from mtlm.app.context import AppContext, database_version
 from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
@@ -144,6 +144,7 @@ class MainWindow(QMainWindow):
     def __init__(self, app: UiApp, page_factories: list[Callable[[UiApp], Any]]) -> None:
         super().__init__()
         self.app = app
+        self._shown: dict[str, object] = {}  # page → version de la base affichée
         app.window = self
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
@@ -258,7 +259,10 @@ class MainWindow(QMainWindow):
         if key is None:
             return
         self.stack.setCurrentWidget(self.pages[key])
-        self.refresh_current()
+        # 1.9.4 : on ne recharge pas une page si rien n'a changé depuis son dernier affichage
+        # (sur un grand disque, recharger chaque page à chaque clic figeait l'écran).
+        if self._shown.get(key) != database_version(self.app.ctx.conn):
+            self.refresh_current()
 
     def _menu(self) -> None:
         file_menu = self.menuBar().addMenu(tr("&Aller à"))
@@ -285,9 +289,11 @@ class MainWindow(QMainWindow):
             page.show_item(**kwargs)
 
     def refresh_current(self) -> None:
-        refresh = getattr(self.stack.currentWidget(), "refresh", None)
+        page = self.stack.currentWidget()
+        refresh = getattr(page, "refresh", None)
         if callable(refresh):
             refresh()
+            self._shown[str(getattr(page, "key", ""))] = database_version(self.app.ctx.conn)
 
     def closeEvent(self, event: Any) -> None:
         if self.app.busy and self.app.control is not None:

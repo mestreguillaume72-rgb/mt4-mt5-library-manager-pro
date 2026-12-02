@@ -18,6 +18,7 @@ import os
 import sqlite3
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from mtlm import ENGINE_VERSION
 from mtlm.app.jobs import JobStore
@@ -38,9 +39,12 @@ from mtlm.matching.associations import (
 from mtlm.matching.together import creation_batches
 from mtlm.metatrader.encoding import decode_text
 from mtlm.setfiles.parser import ParamDiff, SetDocument, compare_sets, parse_set, robot_named
-from mtlm.store.database import transaction
+from mtlm.store.database import database_version, transaction
 
 log = logging.getLogger("mtlm.sets")
+
+#: Dernier calcul des placements : [version de la base, résultat].
+_PLACEMENTS_CACHE: list[Any] = []
 
 MAX_SET_BYTES = 2 * 1024 * 1024
 ROBOT_TYPES = ("ea", "indicator", "script")
@@ -588,7 +592,18 @@ class AssociationService:
 
     def placements(self) -> dict[int, str]:
         """Placement de chaque SET par rapport à son meilleur robot : association acceptée,
-        sinon la mieux notée non rejetée. Les SET sans robot proposé n'y figurent pas."""
+        sinon la mieux notée non rejetée. Les SET sans robot proposé n'y figurent pas.
+
+        1.9.4 : gardé en mémoire tant que la base n'a pas changé (le tableau de bord le
+        demandait plusieurs fois, ce qui figeait l'écran sur un grand disque)."""
+        version = database_version(self._conn)
+        if _PLACEMENTS_CACHE and _PLACEMENTS_CACHE[0] == version:
+            return dict(_PLACEMENTS_CACHE[1])
+        result = self._compute_placements()
+        _PLACEMENTS_CACHE[:] = [version, result]
+        return dict(result)
+
+    def _compute_placements(self) -> dict[int, str]:
         dirs = self.robot_dirs()
         result: dict[int, str] = {}
         for set_id, set_root, set_path, robot_root, robot_path in self._conn.execute(

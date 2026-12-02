@@ -118,3 +118,10 @@ def close_logs() -> None:
     """Ferme le fichier journal de l'application (Windows : sinon il ne peut pas être
     effacé ni déplacé tant que l'application tourne)."""
     shutdown_logging()
+
+
+def database_version(conn: sqlite3.Connection) -> object:
+    """Version de la base (change à chaque écriture, d'ici ou d'une tâche de fond)."""
+    from mtlm.store.database import database_version as version
+
+    return version(conn)

@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.9.4] — Grand disque : beaucoup plus rapide
+
+### Corrigé
+- **Étape « Associations robot ↔ SET » interminable** (jusqu'à plusieurs jours sur un
+  disque de 800 000 fichiers) : chaque robot compilé était comparé à tous les SET, et
+  chaque SET à des milliers de robots qui partagent seulement « Lots » ou
+  « MagicNumber ». Les candidats sont maintenant trouvés par index (paramètres peu
+  courants, nom, dossier, en-tête du SET, fichiers créés ensemble) et seuls les plus
+  prometteurs sont notés. Mesuré : 80 000 robots et 120 000 SET en quelques secondes
+  (projection de l'ancienne version : plusieurs jours). Les propositions sont les mêmes,
+  sauf dans un dossier de plus de 50 robots où « même dossier » ne suffit plus à proposer
+  un robot (il faut aussi des paramètres ou un nom communs).
+- **Relancer l'analyse sur une base existante** : index ajoutés dans la base (migration
+  0012). Sans eux, chaque SET relisait toute la table des preuves : plus de 10 minutes
+  bloqué sur 150 000 fichiers de test, environ 45 secondes maintenant.
+- **Écran qui « lague »** : changer de page ne recharge plus rien si les données n'ont
+  pas changé ; le tableau de bord ne calcule plus deux fois le placement des SET.
+
 ## [1.9.3] — Disques externes : la vraie correction
 
 ### Corrigé
