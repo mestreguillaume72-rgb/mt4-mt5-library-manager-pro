@@ -32,6 +32,7 @@ from mtlm.core.i18n import tr
 from mtlm.fs.reader import FileIdentity, path_identity
 from mtlm.hashing.sha256 import UnstableFileError, hash_file
 from mtlm.store.database import transaction
+from mtlm.transfer.move import make_folder
 from mtlm.transfer.trash import TrashBackend, TrashError, put_back
 
 ORIGINS = (
@@ -437,10 +438,17 @@ class DeletionService:
                 " (SELECT file_id FROM duplicate_member WHERE group_id = ?)",
                 (group_id, group_id, group_id),
             )
+            # La nouvelle référence reste en place : elle n'est plus admissible (sinon la
+            # contrainte « référence jamais admissible » échouait, bogue corrigé en 2.3.0).
             self._conn.execute(
                 "UPDATE duplicate_member SET is_reference = (file_id = (SELECT"
-                " reference_file_id FROM duplicate_group WHERE id = ?)) WHERE group_id = ?",
-                (group_id, group_id),
+                " reference_file_id FROM duplicate_group WHERE id = :g)),"
+                " admissible_for_quarantine = CASE WHEN file_id = (SELECT reference_file_id"
+                " FROM duplicate_group WHERE id = :g) THEN 0 ELSE admissible_for_quarantine END,"
+                " inadmissible_reason = CASE WHEN file_id = (SELECT reference_file_id"
+                " FROM duplicate_group WHERE id = :g) THEN 'référence du groupe (reste en place)'"
+                " ELSE inadmissible_reason END WHERE group_id = :g",
+                {"g": group_id},
             )
 
     # ---- remise en place -------------------------------------------------------------------
@@ -458,6 +466,7 @@ class DeletionService:
         try:
             if hash_file(trashed).sha256 != sha:
                 raise DeletionError(tr("Le fichier de la Corbeille a changé : rien n'est fait"))
+            self._recreate_folder(file_id, original)
             put_back(trashed, original)
         except (TrashError, OSError, UnstableFileError) as exc:
             self._journal.append(
@@ -485,6 +494,25 @@ class DeletionService:
             _decode(original),
             details={"retrait": deletion_id, "fichier": file_id},
         )
+
+    def _recreate_folder(self, file_id: int, original: bytes) -> None:
+        """Dossier d'origine retiré (dossier en double mis à la Corbeille, 2.3.0) : il est
+        recréé, mais seulement si la bibliothèque elle-même est bien là (un disque externe
+        débranché n'est jamais « recréé » ailleurs)."""
+        parent = os.path.dirname(original)  # noqa: PTH120
+        if os.path.isdir(parent):  # noqa: PTH112
+            return
+        row = self._conn.execute(
+            "SELECT s.path FROM file_record f JOIN source_root s ON s.id = f.root_id"
+            " WHERE f.id = ?",
+            (file_id,),
+        ).fetchone()
+        if row is None:
+            return
+        root = os.fsencode(row[0])
+        inside = parent.startswith(root.rstrip(os.sep.encode()) + os.sep.encode())
+        if inside and os.path.isdir(root):  # noqa: PTH112
+            make_folder(parent)
 
     def records(self, limit: int = 2000) -> list[DeletionRow]:
         labels = {

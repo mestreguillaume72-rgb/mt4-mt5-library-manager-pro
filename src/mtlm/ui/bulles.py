@@ -84,6 +84,17 @@ ACTION_TIPS: dict[str, str] = {
     "groupe choisi ; la référence reste. Chaque copie est revérifiée avant.",
     "doublons.corbeille_fichier": "Met à la Corbeille le fichier choisi du groupe, "
     "après confirmation. La référence est protégée.",
+    "doublons.nettoyer_tout": "Met à la Corbeille TOUTES les copies en trop du type "
+    "choisi au-dessus (ou de tous les fichiers). Le fichier RÉFÉRENCE de chaque groupe reste "
+    "en place ; chaque copie est revérifiée avant. Une seule confirmation, annulable.",
+    "doublons.chercher_dossiers": "Cherche les dossiers dont tout le contenu est identique "
+    "(mêmes fichiers, mêmes noms, mêmes sous-dossiers). Rien n'est modifié.",
+    "doublons.garder_dossier": "Le dossier choisi dans la liste du bas devient celui qui "
+    "reste en place ; les autres du groupe sont en trop.",
+    "doublons.corbeille_dossiers": "Met à la Corbeille les dossiers EN TROP des groupes "
+    "choisis ; le dossier GARDÉ reste. Chaque dossier est relu et chaque fichier revérifié.",
+    "doublons.nettoyer_dossiers": "Met à la Corbeille tous les dossiers EN TROP trouvés ; "
+    "dans chaque groupe le dossier GARDÉ reste. Une seule confirmation, annulable.",
     # Quarantaine
     "quarantaine.destination": "Étape 1 : choisissez un dossier de quarantaine, de préférence "
     "sur un autre disque et en dehors de vos bibliothèques.",

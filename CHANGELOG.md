@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.3.0] — Doublons : tout nettoyer, et les dossiers en double
+
+### Nouveau
+- **Dossiers en double** (nouvel onglet de Doublons) : les dossiers dont **tout** le contenu
+  est identique (mêmes fichiers, mêmes noms, mêmes sous-dossiers, identiques octet pour
+  octet) sont regroupés. Un dossier de chaque groupe est **GARDÉ**, les autres sont **EN
+  TROP** ; « Garder ce dossier » change celui qui reste. Seuls les dossiers les plus hauts
+  sont listés (pas leurs sous-dossiers en plus). Les fichiers du système (.DS_Store,
+  Thumbs.db) ne comptent pas. Un dossier dont un fichier n'est pas encore lu en entier
+  n'est jamais proposé.
+- **Mettre les dossiers en trop à la Corbeille** (groupes choisis ou tous) : chaque dossier
+  est relu juste avant ; il reste en place s'il contient un fichier inconnu de l'analyse,
+  s'il a changé, ou si un outil ailleurs a besoin de ses fichiers. Chaque fichier est
+  revérifié (copie identique gardée, comparée octet par octet) et peut être remis en place ;
+  son dossier est alors recréé.
+- **« Tout nettoyer »** dans « Doublons exacts » : toutes les copies en trop du type choisi
+  (ou de tous les fichiers) partent à la Corbeille en une seule confirmation, avec
+  progression et annulation. La référence de chaque groupe reste toujours ; les copies dont
+  un outil a besoin (DLL, include, indicateur appelé) sont protégées.
+- **Bilan clair** au-dessus des doublons : nombre de groupes, de copies en trop et place
+  récupérable ; colonne « Place récupérable » pour chaque groupe.
+
+### Corrigé
+- Mettre à la Corbeille le fichier de **référence** d'un groupe de doublons pouvait échouer
+  (« CHECK constraint failed ») quand un autre exemplaire devenait la référence.
+
 ## [2.2.3] — Explorer : recherche par nom de fichier, dossiers à part
 
 ### Changé

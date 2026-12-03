@@ -45,6 +45,11 @@ _COPY_WORDS = re.compile(
 )
 
 
+def looks_like_copy(path: str) -> bool:
+    """Chemin qui passe par un dossier « copie », « backup », « old »… (2.3.0)."""
+    return bool(_COPY_WORDS.search(path))
+
+
 def reference_rank(rel_path: str, mtime_ns: int, file_id: int, certainty: int) -> tuple[int, ...]:
     """Ordre de préférence de la copie conservée : hors dossiers « copie/backup/old », mieux
     reconnue, chemin le plus court, plus ancienne, plus petit identifiant."""
@@ -349,6 +354,45 @@ class DuplicateService:
                 (after_id, kind, kind, limit),
             )
         ]
+
+    def totals(self, kind: str | None = None) -> tuple[int, int, int]:
+        """(groupes, copies en trop, octets récupérables) pour un type de fichier ou tous."""
+        row = self._conn.execute(
+            "SELECT count(*), coalesce(sum(g.member_count - 1), 0),"
+            " coalesce(sum(g.size * (g.member_count - 1)), 0)"
+            " FROM duplicate_group g LEFT JOIN file_record f ON f.id = g.reference_file_id"
+            " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id"
+            " WHERE (? IS NULL OR (CASE WHEN f.ext = 'set' THEN 'set'"
+            " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
+            f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END) = ?)",
+            (kind, kind),
+        ).fetchone()
+        return int(row[0]), int(row[1]), int(row[2])
+
+    def surplus(self, kind: str | None = None) -> tuple[list[tuple[int, int]], int]:
+        """Toutes les copies en trop (2.3.0) : chaque membre d'un groupe sauf la référence
+        gardée, pour un type de fichier ou tous. Les copies dont un outil présent a besoin
+        (DLL, include, indicateur appelé…) sont **protégées** et comptées à part.
+        Retourne ``([(fichier, taille)], protégées)``."""
+        rows = self._conn.execute(
+            "SELECT m.file_id, g.size, EXISTS (SELECT 1 FROM tool_dependency d"
+            " JOIN file_record u ON u.id = d.user_file_id WHERE d.used_file_id = m.file_id"
+            " AND u.presence = 'present') OR EXISTS (SELECT 1 FROM companion_link l"
+            " JOIN file_record t ON t.id = l.tool_file_id WHERE l.companion_file_id = m.file_id"
+            " AND t.presence = 'present' AND l.confidence = 'certain'"
+            " AND l.kind IN ('dll', 'include'))"
+            " FROM duplicate_member m JOIN duplicate_group g ON g.id = m.group_id"
+            " LEFT JOIN file_record f ON f.id = g.reference_file_id"
+            " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id"
+            " WHERE g.reference_file_id IS NOT NULL AND m.file_id <> g.reference_file_id"
+            " AND (? IS NULL OR (CASE WHEN f.ext = 'set' THEN 'set'"
+            " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
+            f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END) = ?)"
+            " ORDER BY g.size * (g.member_count - 1) DESC, g.id, m.file_id",
+            (kind, kind),
+        ).fetchall()
+        free = [(int(r[0]), int(r[1])) for r in rows if not r[2]]
+        return free, len(rows) - len(free)
 
     def members(self, group_id: int) -> list[MemberRow]:
         return [

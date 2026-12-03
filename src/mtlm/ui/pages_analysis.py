@@ -20,9 +20,10 @@ from PySide6.QtWidgets import (
 from mtlm.app.archives import ArchiveService
 from mtlm.app.companions import DEPENDENCY_LABELS, KIND_LABELS, CompanionService
 from mtlm.app.companions import PLACEMENT_LABELS as LINK_PLACEMENTS
-from mtlm.app.deletion import DeletionService
+from mtlm.app.deletion import DeletionResult, DeletionService
 from mtlm.app.duplicates import DuplicateService
 from mtlm.app.families import TYPE_LABELS, FamilyService
+from mtlm.app.folder_dups import FolderDuplicateService, FolderGroup
 from mtlm.app.moves import MoveError, MoveService
 from mtlm.app.presenters import RELATION_LABELS, human_size
 from mtlm.app.risk import LEVEL_LABELS as RISK_LABELS
@@ -36,7 +37,7 @@ from mtlm.app.sets import (
     certainty_label,
 )
 from mtlm.core.i18n import tr
-from mtlm.ui.base import fill_table, make_table, selected_value, selected_values
+from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
 from mtlm.ui.pages_main import Page, two_columns, with_count
 from mtlm.ui.window import UiApp
 
@@ -897,6 +898,22 @@ class DuplicatesPage(Page):
             self.group_kind.addItem(label, value)
         self.group_kind.currentIndexChanged.connect(lambda _i: self.refresh())
         exact_layout.addWidget(self.group_kind)
+        # 2.3.0 : le bilan et le grand nettoyage, au même endroit.
+        self.summary = QLabel()
+        self.summary.setObjectName("cardHint")
+        self.summary.setWordWrap(True)
+        exact_layout.addWidget(self.summary)
+        clean = QHBoxLayout()
+        clean.addWidget(
+            self.btn(
+                "nettoyer_tout",
+                tr("Tout nettoyer : mettre à la Corbeille toutes les copies en trop"),
+                self.trash_all_surplus,
+                role="primary",
+            )
+        )
+        clean.addStretch(1)
+        exact_layout.addLayout(clean)
         self.groups = make_table(
             [
                 tr("Groupe"),
@@ -906,6 +923,7 @@ class DuplicatesPage(Page):
                 tr("Taille"),
                 tr("Choisie par vous"),
                 "SHA-256",
+                tr("Place récupérable"),
             ],
             badge_columns=(2, 5),
             multi=True,
@@ -931,6 +949,7 @@ class DuplicatesPage(Page):
         member_buttons.addStretch(1)
         exact_layout.addLayout(member_buttons)
         tabs.addTab(exact, tr("Doublons exacts"))
+        tabs.addTab(self._folders_tab(), tr("Dossiers en double"))
         similar = QWidget()
         similar_layout = QVBoxLayout(similar)
         self.kind = QComboBox()
@@ -968,6 +987,330 @@ class DuplicatesPage(Page):
                 self.trash_one,
             ),
         )
+
+    def _folders_tab(self) -> QWidget:
+        """2.3.0 : dossiers dont tout le contenu est identique (mêmes fichiers, mêmes noms)."""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        hint = QLabel(
+            tr(
+                "Dossiers dont <b>tout</b> le contenu est identique : mêmes fichiers, mêmes "
+                "noms, mêmes sous-dossiers, contenu identique octet pour octet. Un dossier de "
+                "chaque groupe est <b>GARDÉ</b> ; les autres sont <b>EN TROP</b>. Les fichiers "
+                "du système (.DS_Store, Thumbs.db) ne comptent pas."
+            )
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("cardHint")
+        layout.addWidget(hint)
+        search = QHBoxLayout()
+        search.addWidget(
+            self.btn(
+                "chercher_dossiers",
+                tr("Chercher les dossiers en double"),
+                self.find_folders,
+                role="primary",
+            )
+        )
+        self.folder_summary = QLabel(tr("Pas encore cherché."))
+        self.folder_summary.setObjectName("cardHint")
+        self.folder_summary.setWordWrap(True)
+        search.addWidget(self.folder_summary, 1)
+        layout.addLayout(search)
+        self.folder_groups = make_table(
+            [
+                tr("Groupe"),
+                tr("Dossier"),
+                tr("Copies"),
+                tr("Fichiers"),
+                tr("Taille"),
+                tr("Place récupérable"),
+                tr("Dossier gardé"),
+            ],
+            multi=True,
+            noun="groupe",
+        )
+        self.folder_groups.itemSelectionChanged.connect(self.load_folder_copies)
+        layout.addWidget(self.folder_groups, 1)
+        self.folder_copies = make_table(
+            [tr("Emplacement"), tr("Rôle"), tr("Groupe")],
+            badge_columns=(1,),
+            noun="dossier",
+        )
+        layout.addWidget(self.folder_copies, 1)
+        row = FlowLayout()
+        for button in (
+            self.btn("garder_dossier", tr("Garder ce dossier"), self.keep_folder),
+            self.btn(
+                "corbeille_dossiers",
+                tr("Mettre à la Corbeille les dossiers en trop des groupes choisis"),
+                self.trash_folder_groups,
+            ),
+            self.btn(
+                "nettoyer_dossiers",
+                tr("Tout nettoyer : tous les dossiers en trop"),
+                self.trash_all_folders,
+            ),
+        ):
+            row.addWidget(button)
+        layout.addLayout(row)
+        self.folder_results: list[FolderGroup] = []
+        return tab
+
+    # ---- dossiers en double ----------------------------------------------------------------
+    def find_folders(self) -> None:
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            report(tr("Recherche des dossiers en double…"))
+            return FolderDuplicateService(ctx.conn, ctx.clock, ctx.journal).find(control=control)
+
+        def done(groups: Any) -> None:
+            self.folder_results = list(groups)
+            self.show_folders()
+
+        self.folder_summary.setText(tr("Recherche en cours…"))
+        self.app.run_task(tr("Dossiers en double"), work, done)
+
+    def show_folders(self) -> None:
+        groups = self.folder_results
+        extra = sum(len(g.extra) for g in groups)
+        self.folder_summary.setText(
+            tr(
+                "{groups} groupe(s) de dossiers identiques · {extra} dossier(s) en trop · "
+                "{size} récupérables.",
+                groups=len(groups),
+                extra=extra,
+                size=human_size(sum(g.wasted for g in groups)),
+            )
+        )
+        fill_table(
+            self.folder_groups,
+            [
+                (
+                    number,
+                    g.kept.name,
+                    len(g.copies),
+                    g.files,
+                    human_size(g.size),
+                    human_size(g.wasted),
+                    g.kept.path,
+                )
+                for number, g in enumerate(groups, 1)
+            ],
+        )
+        self.load_folder_copies()
+
+    def _folder_groups_selected(self) -> list[FolderGroup]:
+        chosen = []
+        for value in selected_values(self.folder_groups):
+            if value.isdigit() and 0 < int(value) <= len(self.folder_results):
+                chosen.append(self.folder_results[int(value) - 1])
+        return chosen
+
+    def load_folder_copies(self) -> None:
+        rows = []
+        for value in selected_values(self.folder_groups)[:200]:
+            if not (value.isdigit() and 0 < int(value) <= len(self.folder_results)):
+                continue
+            group = self.folder_results[int(value) - 1]
+            rows += [
+                (
+                    copy.path,
+                    tr("GARDÉ (reste en place)") if index == 0 else tr("EN TROP (Corbeille)"),
+                    value,
+                )
+                for index, copy in enumerate(group.copies)
+            ]
+        fill_table(self.folder_copies, rows)
+
+    def keep_folder(self) -> None:
+        path = selected_value(self.folder_copies)
+        group = selected_value(self.folder_copies, 2)
+        if path is None or group is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossiers en double"),
+                tr("Choisissez un groupe, puis le dossier à garder dans la liste du bas."),
+            )
+            return
+        chosen = self.folder_results[int(group) - 1]
+        for copy in chosen.copies:
+            if copy.path == path:
+                chosen.keep(copy.root_id, copy.rel_dir)
+        self.show_folders()
+        self.app.status(tr("Dossier gardé : {path}", path=path))
+
+    def trash_folder_groups(self) -> None:
+        groups = self._folder_groups_selected()
+        if not groups:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossiers en double"),
+                tr("Cliquez d'abord sur un ou plusieurs groupes de dossiers."),
+            )
+            return
+        self._trash_folders(groups)
+
+    def trash_all_folders(self) -> None:
+        if not self.folder_results:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossiers en double"),
+                tr(
+                    "Aucun dossier en double : cliquez d'abord sur « Chercher les dossiers en "
+                    "double »."
+                ),
+            )
+            return
+        self._trash_folders(self.folder_results)
+
+    def _trash_folders(self, groups: list[FolderGroup]) -> None:
+        backend = self.app.ctx.trash
+        if backend is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows."),
+            )
+            return
+        extra = [copy for g in groups for copy in g.extra]
+        examples = "\n".join(
+            tr("• garde {kept}\n   retire {extra}", kept=g.kept.path, extra=g.extra[0].path)
+            for g in groups[:4]
+        )
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Mettre à la Corbeille"),
+            tr(
+                "{v} dossier(s) en trop ({files} fichier(s), {size}) iront dans la Corbeille. "
+                "Dans chaque groupe, le dossier GARDÉ reste en place.\n\n{examples}\n\n"
+                "Avant chaque dossier, l'application le relit : il est laissé en place s'il "
+                "contient un fichier inconnu de l'analyse, s'il a changé, ou si un outil "
+                "ailleurs a besoin de ses fichiers. Chaque fichier est revérifié (copie "
+                "identique gardée, comparée octet par octet) et peut être remis en place "
+                "(écran Quarantaine).\n\nContinuer ?",
+                v=len(extra),
+                files=sum(c.files for c in extra),
+                size=human_size(sum(c.size for c in extra)),
+                examples=examples,
+            ),
+        ):
+            self.app.status(tr("Rien n'a été mis à la Corbeille."))
+            return
+
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            return FolderDuplicateService(ctx.conn, ctx.clock, ctx.journal, backend).trash_copies(
+                extra, control=control, report=report
+            )
+
+        def done(result: Any) -> None:
+            lines = [
+                tr(
+                    "{folders} dossier(s) mis à la Corbeille ({files} fichier(s), {size}).",
+                    folders=result.folders,
+                    files=result.files,
+                    size=human_size(result.trashed_bytes),
+                )
+            ]
+            if result.refused:
+                lines.append(tr("{v} dossier(s) laissé(s) en place :", v=len(result.refused)))
+                lines += [f"• {path} : {why}" for path, why in result.refused[:10]]
+            self.app.dialogs.info(self.win, tr("Corbeille"), "\n".join(lines))
+            gone = {path for path, _why in result.refused}
+            removed = {c.path for c in extra} - gone
+            self.folder_results = [
+                g
+                for g in (
+                    FolderGroup(g.key, [c for c in g.copies if c.path not in removed])
+                    for g in self.folder_results
+                )
+                if len(g.copies) > 1
+            ]
+            self.show_folders()
+            self.refresh()
+
+        self.app.run_task(tr("Corbeille"), work, done)
+
+    # ---- toutes les copies en trop -----------------------------------------------------------
+    def trash_all_surplus(self) -> None:
+        backend = self.app.ctx.trash
+        if backend is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows."),
+            )
+            return
+        kind = self.group_kind.currentData()
+        surplus, protected = self._service().surplus(kind)
+        if not surplus:
+            self.app.dialogs.info(
+                self.win, tr("Corbeille"), tr("Aucune copie en trop pour ce choix.")
+            )
+            return
+        total = sum(size for _f, size in surplus)
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Tout nettoyer"),
+            tr(
+                "{what} : {v} copie(s) en trop ({size}) iront dans la Corbeille. Dans chaque "
+                "groupe, le fichier RÉFÉRENCE reste en place : vous gardez toujours un "
+                "exemplaire de chaque fichier.\n\nAvant chaque fichier, l'application "
+                "vérifie qu'il n'a pas changé et qu'une copie identique est gardée "
+                "(comparaison octet par octet). Tout reste récupérable (« Remettre en place », "
+                "écran Quarantaine). Vous pouvez annuler pendant l'opération (écran "
+                "Analyse).{protected}\n\nContinuer ?",
+                what=self.group_kind.currentText(),
+                v=len(surplus),
+                size=human_size(total),
+                protected=tr(
+                    "\n\n{v} copie(s) dont un outil a besoin (DLL, include, indicateur "
+                    "appelé) sont protégées et restent en place.",
+                    v=protected,
+                )
+                if protected
+                else "",
+            ),
+        ):
+            self.app.status(tr("Rien n'a été mis à la Corbeille."))
+            return
+        ids = [f for f, _s in surplus]
+
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            deletion = DeletionService(ctx.conn, ctx.clock, ctx.journal, backend)
+            result = DeletionResult()
+            for start in range(0, len(ids), 50):
+                control.checkpoint()
+                part = deletion.trash(ids[start : start + 50], "doublons")
+                result.trashed += part.trashed
+                result.trashed_bytes += part.trashed_bytes
+                result.refused += part.refused
+                report(
+                    tr(
+                        "Corbeille : {done} / {total} copies ({size})",
+                        done=min(start + 50, len(ids)),
+                        total=len(ids),
+                        size=human_size(result.trashed_bytes),
+                    )
+                )
+            return result
+
+        def done(result: Any) -> None:
+            lines = [
+                tr(
+                    "{trashed} copie(s) en trop mise(s) à la Corbeille ({v}).",
+                    trashed=result.trashed,
+                    v=human_size(result.trashed_bytes),
+                )
+            ]
+            if result.refused:
+                lines.append(tr("{v} fichier(s) laissé(s) en place :", v=len(result.refused)))
+                lines += [
+                    tr("• fichier n°{f} : {why}", f=f, why=why) for f, why in result.refused[:10]
+                ]
+            self.app.dialogs.info(self.win, tr("Corbeille"), "\n".join(lines))
+            self.refresh()
+
+        self.app.run_task(tr("Tout nettoyer"), work, done)
 
     def _deletion(self) -> DeletionService:
         ctx = self.app.ctx
@@ -1018,6 +1361,18 @@ class DuplicatesPage(Page):
 
     def refresh(self) -> None:
         service = self._service()
+        kind = self.group_kind.currentData()
+        count, extra, wasted = service.totals(kind)
+        self.summary.setText(
+            tr(
+                "{groups} groupe(s) de fichiers identiques · {extra} copie(s) en trop · "
+                "{size} récupérables. Dans chaque groupe, le fichier RÉFÉRENCE est gardé ; "
+                "les autres sont des copies en trop.",
+                groups=count,
+                extra=extra,
+                size=human_size(wasted),
+            )
+        )
         fill_table(
             self.groups,
             [
@@ -1029,8 +1384,9 @@ class DuplicatesPage(Page):
                     human_size(g.size),
                     tr("oui") if g.reference_chosen_by_user else tr("non"),
                     g.sha256_hex[:20],
+                    human_size(g.size * (g.member_count - 1)),
                 )
-                for g in service.groups(limit=5000, kind=self.group_kind.currentData())
+                for g in service.groups(limit=5000, kind=kind)
             ],
         )
         labels = {
