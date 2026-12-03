@@ -285,3 +285,17 @@ l'utilise (un fichier n'apparaît qu'une fois par copie). Les dossiers standards
 * Changement de langue : la fenêtre est reconstruite avec la même base, sur le même écran.
 * Garde-fou : ``tools/i18n_extract.py`` liste tous les textes ; un test exige une traduction
   par langue avec les mêmes valeurs à insérer et les mêmes balises.
+
+## D-025 — Prix des outils et valeur du stock (2.4.0)
+
+* Demande du propriétaire : une estimation du prix de son stock. **Aucune recherche
+  automatique** sur internet : elle enverrait les noms de toute la bibliothèque à un site
+  (vie privée, règle « aucune télémétrie »), le Market MQL5 n'a pas de tarif public
+  interrogeable, et les noms renommés donneraient des prix faux présentés comme justes.
+* À la place : « Voir le prix sur le Market MQL5 » ouvre **le navigateur de l'utilisateur**
+  (``QDesktopServices``) sur la recherche du Market avec le nom de la famille, seulement
+  sur son clic ; l'application elle-même n'ouvre aucune connexion. L'utilisateur saisit le
+  prix lu ; il est gardé par nom logique de famille (table ``tool_price``), donc conservé
+  d'une analyse à l'autre.
+* Valeur du stock = somme des prix des familles encore présentes, chacune une seule fois
+  (les copies ne multiplient pas la valeur), totalisée par devise sans conversion.

@@ -61,6 +61,10 @@ class Dialogs(Protocol):
         """Texte saisi par l'utilisateur (nom d'un groupe…), ou ``None`` s'il annule."""
         ...
 
+    def open_url(self, url: str) -> None:
+        """Ouvre une page dans le navigateur de l'utilisateur (seulement sur son clic)."""
+        ...
+
     def choose_items(
         self, parent: QWidget, title: str, text: str, items: list[tuple[str, str]]
     ) -> list[str] | None:
@@ -70,6 +74,12 @@ class Dialogs(Protocol):
 
 
 class QtDialogs:
+    def open_url(self, url: str) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(url))
+
     def choose_directory(self, parent: QWidget, title: str) -> Path | None:
         chosen = QFileDialog.getExistingDirectory(parent, title)
         return Path(chosen) if chosen else None

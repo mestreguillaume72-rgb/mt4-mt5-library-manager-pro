@@ -33,6 +33,7 @@ class FakeDialogs:
         self.choices: list[list[str] | None] = []  # réponses programmées des listes à cocher
         self.offered: list[list[tuple[str, str]]] = []
         self.texts: list[str | None] = []  # réponses programmées des saisies de texte
+        self.urls: list[str] = []  # pages qui auraient été ouvertes dans le navigateur
 
     def choose_directory(self, parent: QWidget, title: str) -> Path | None:
         return self.directories.pop(0) if self.directories else None
@@ -52,6 +53,9 @@ class FakeDialogs:
 
     def ask_text(self, parent: QWidget, title: str, text: str, default: str = "") -> str | None:
         return self.texts.pop(0) if self.texts else None
+
+    def open_url(self, url: str) -> None:
+        self.urls.append(url)
 
     def choose_items(
         self, parent: QWidget, title: str, text: str, items: list[tuple[str, str]]

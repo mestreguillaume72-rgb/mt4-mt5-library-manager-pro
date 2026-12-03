@@ -26,6 +26,7 @@ from mtlm.app.families import TYPE_LABELS, FamilyService
 from mtlm.app.folder_dups import FolderDuplicateService, FolderGroup
 from mtlm.app.moves import MoveError, MoveService
 from mtlm.app.presenters import RELATION_LABELS, human_size
+from mtlm.app.prices import PriceService
 from mtlm.app.risk import LEVEL_LABELS as RISK_LABELS
 from mtlm.app.risk import RiskService
 from mtlm.app.sets import (
@@ -624,6 +625,7 @@ class FamiliesPage(Page):
                 tr("Versions"),
                 tr("Confiance"),
                 tr("Type"),
+                tr("Prix"),
             ],
             badge_columns=(5,),
             multi=True,
@@ -631,6 +633,16 @@ class FamiliesPage(Page):
         )
         self.families.itemSelectionChanged.connect(self.load_members)
         self.button_row(*self.select_buttons("familles", self.families))
+        # 2.4.0 : prix lus par vous (Market MQL5 dans votre navigateur), valeur du stock.
+        self.stock = QLabel()
+        self.stock.setObjectName("cardHint")
+        self.stock.setWordWrap(True)
+        self.layout_.addWidget(self.stock)
+        self.button_row(
+            self.btn("prix_market", tr("Voir le prix sur le Market MQL5"), self.open_market),
+            self.btn("prix", tr("Indiquer le prix…"), self.set_price),
+            self.btn("retirer_prix", tr("Retirer le prix"), self.clear_price),
+        )
         self.reasons = QPlainTextEdit()
         self.reasons.setReadOnly(True)
         self.members = make_table(
@@ -732,12 +744,71 @@ class FamiliesPage(Page):
         ctx = self.app.ctx
         return FamilyService(ctx.conn, ctx.clock, ctx.journal)
 
+    def _prices(self) -> PriceService:
+        ctx = self.app.ctx
+        return PriceService(ctx.conn, ctx.clock, ctx.journal)
+
+    def _one_family(self, title: str) -> tuple[int, str] | None:
+        chosen = self._families_selected()
+        if len(chosen) != 1:
+            self.app.dialogs.info(
+                self.win, title, tr("Cliquez sur une seule famille dans la liste.")
+            )
+            return None
+        row = self.conn.execute(
+            "SELECT display_name FROM file_family WHERE id = ?", (chosen[0],)
+        ).fetchone()
+        return (chosen[0], str(row[0])) if row else None
+
+    def open_market(self) -> None:
+        family = self._one_family(tr("Market MQL5"))
+        if family is None:
+            return
+        self.app.dialogs.open_url(PriceService.market_url(family[1]))
+        self.app.status(
+            tr(
+                "Market MQL5 ouvert dans votre navigateur pour « {name} ». Vérifiez que c'est "
+                "bien le même produit, puis « Indiquer le prix… ».",
+                name=family[1],
+            )
+        )
+
+    def set_price(self) -> None:
+        family = self._one_family(tr("Prix"))
+        if family is None:
+            return
+        current = self._prices().prices().get(family[0])
+        text = self.app.dialogs.ask_text(
+            self.win,
+            tr("Prix"),
+            tr(
+                "Prix de « {name} » (exemples : 49, 49,90 €, $120). Sans devise : dollars, "
+                "comme sur le Market MQL5.",
+                name=family[1],
+            ),
+            current.text if current else "",
+        )
+        if not text:
+            return
+        price = self._prices().set_price(family[0], text, tr("saisi par vous"))
+        self.app.status(tr("Prix de « {name} » : {price}", name=family[1], price=price.text))
+        self.refresh()
+
+    def clear_price(self) -> None:
+        family = self._one_family(tr("Prix"))
+        if family is None:
+            return
+        if self._prices().clear_price(family[0]):
+            self.app.status(tr("Prix retiré : {name}", name=family[1]))
+        self.refresh()
+
     def refresh(self) -> None:
         rows = self._service().find(
             text=self.search.text().strip() or None,
             limit=2000,
             tool_type=self.tool_type.currentData(),
         )
+        prices = self._prices().prices()
         fill_table(
             self.families,
             [
@@ -749,9 +820,21 @@ class FamiliesPage(Page):
                     r.versions,
                     r.confidence,
                     tr(TYPE_LABELS.get(r.tool_type, "")),
+                    prices[r.id].text if r.id in prices else "",
                 )
                 for r in rows
             ],
+        )
+        value = self._prices().stock_value()
+        self.stock.setText(
+            tr(
+                "Valeur de votre stock (prix indiqués par vous) : {value} — {priced} famille(s) "
+                "avec un prix sur {families}. Chaque outil compte une fois, quel que soit le "
+                "nombre de ses copies.",
+                value=value.text,
+                priced=value.priced,
+                families=value.families,
+            )
         )
         self.load_members()
 

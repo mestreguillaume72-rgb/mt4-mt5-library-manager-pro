@@ -36,6 +36,7 @@ from mtlm.app.presenters import (
     file_detail_lines,
     human_size,
 )
+from mtlm.app.prices import PriceService
 from mtlm.app.scan import ScanService
 from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
@@ -558,6 +559,7 @@ class DashboardPage(Page):
             "assoc_ok",
             "orphans",
             "quarantined",
+            "stock_value",
         ):
             self.values[key] = QLabel("—")
         self.layout_.addStretch(1)
@@ -691,6 +693,17 @@ class DashboardPage(Page):
         for key, value in values.items():
             self.values[key].setText(fmt(value) if isinstance(value, int) else str(value))
         self._apply_tones(values, analysed > 0)
+        stock = PriceService(self.conn, self.app.ctx.clock, self.app.ctx.journal).stock_value()
+        self.values["stock_value"].setText(stock.text)
+        self.hints["families"].setText(
+            tr(
+                "Valeur du stock : {value} ({priced} avec prix)",
+                value=stock.text,
+                priced=fmt(stock.priced),
+            )
+            if stock.priced
+            else tr("Prix : à indiquer dans Familles")
+        )
         if values["in_archives"]:
             self.hints["files"].setText(tr("+ {v} dans les archives", v=fmt(values["in_archives"])))
         # États des 3 étapes.

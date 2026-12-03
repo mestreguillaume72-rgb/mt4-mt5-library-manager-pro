@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,8 @@ from tests.integration.test_trash import FakeTrash
 from tests.ui.conftest import FakeDialogs
 from tests.ui.test_ui import click, wait_idle
 from tests.ui.test_ui_140 import analysed
+
+OLD = os.path.join("Old", "Gold")
 
 
 def test_dossiers_en_double_puis_tout_nettoyer(
@@ -35,11 +38,11 @@ def test_dossiers_en_double_puis_tout_nettoyer(
     old = next(
         r
         for r in range(page.folder_copies.rowCount())
-        if page.folder_copies.item(r, 0).text().endswith("Old/Gold")
+        if page.folder_copies.item(r, 0).text().endswith(OLD)
     )
     page.folder_copies.selectRow(old)
     click(window, qtbot, "doublons.garder_dossier")
-    assert page.folder_groups.item(0, 6).text().endswith("Old/Gold")
+    assert page.folder_groups.item(0, 6).text().endswith(OLD)
     # Corbeille : refus, puis accepté.
     dialogs.confirm_answer = False
     click(window, qtbot, "doublons.nettoyer_dossiers")

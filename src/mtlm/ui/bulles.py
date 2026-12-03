@@ -74,6 +74,12 @@ ACTION_TIPS: dict[str, str] = {
     "valider ; la copie est vérifiée et vos originaux ne bougent pas.",
     "familles.corbeille": "Met le fichier choisi dans « Fichiers de la famille » à la "
     "Corbeille, après confirmation. Si c'est le seul exemplaire, vous êtes prévenu.",
+    "familles.prix_market": "Ouvre dans votre navigateur la recherche du Market MQL5 avec le "
+    "nom de la famille choisie : vous voyez le vrai prix. Seul ce nom est envoyé, et "
+    "seulement quand vous cliquez ; l'application ne va jamais sur internet seule.",
+    "familles.prix": "Indique le prix de la famille choisie (ex. 49, 49,90 €, $120). Il est "
+    "gardé d'une analyse à l'autre et compté une seule fois dans la valeur du stock.",
+    "familles.retirer_prix": "Retire le prix de la famille choisie.",
     # Doublons
     "doublons.reference": "Garde le fichier choisi comme exemplaire de référence du groupe : "
     "c'est lui qui reste en place.",

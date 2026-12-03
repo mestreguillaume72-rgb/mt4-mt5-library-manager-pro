@@ -19,6 +19,7 @@ from mtlm.store.migrations_engine import (
 from tests.conftest import ConnectDb
 
 EXPECTED_TABLES = {
+    "tool_price",
     "source_root",
     "deletion_record",
     "mql_reference",

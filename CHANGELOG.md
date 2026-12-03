@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.4.0] — Prix des robots et valeur de votre stock
+
+### Nouveau
+- **« Voir le prix sur le Market MQL5 »** (écran Familles) : ouvre votre navigateur sur la
+  recherche du Market avec le nom de la famille choisie. Seul ce nom est envoyé, et
+  seulement quand vous cliquez : l'application ne va jamais sur internet toute seule.
+- **« Indiquer le prix… »** : vous saisissez le prix lu (49, 49,90 €, $120…). Il est gardé
+  d'une analyse à l'autre ; colonne « Prix » dans la liste des familles.
+- **Valeur de votre stock** dans Familles et sur le tableau de bord : somme des prix
+  indiqués, chaque outil compté **une seule fois** quel que soit le nombre de ses copies,
+  seulement pour les outils encore présents. Rien n'est jamais deviné.
+
+### Corrigé
+- Test Windows de la 2.3.0 (chemins avec « \ ») : l'installateur Windows est de nouveau
+  publié.
+
 ## [2.3.0] — Doublons : tout nettoyer, et les dossiers en double
 
 ### Nouveau

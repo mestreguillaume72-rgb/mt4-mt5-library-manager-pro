@@ -132,6 +132,9 @@ class AutoDialogs:
     def ask_text(self, parent: object, title: str, text: str, default: str = "") -> str | None:
         return None  # l'auto-diagnostic ne saisit rien
 
+    def open_url(self, url: str) -> None:
+        return None  # l'auto-diagnostic n'ouvre jamais le navigateur
+
     def choose_items(
         self, parent: object, title: str, text: str, items: list[tuple[str, str]]
     ) -> list[str] | None:
