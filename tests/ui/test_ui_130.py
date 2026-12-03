@@ -96,7 +96,11 @@ def test_reference_supprimable_et_version_unique_signalee(
     page: Any = window.pages["doublons"]
     page.refresh()
     page.groups.selectRow(0)
-    reference = page.groups.item(0, 4).text()
+    reference = next(
+        page.members.item(row, 0).text()
+        for row in range(page.members.rowCount())
+        if "RÉFÉRENCE" in page.members.item(row, 1).text()
+    )
     for row in range(page.members.rowCount()):
         if page.members.item(row, 0).text() == reference:
             page.members.selectRow(row)
@@ -106,7 +110,8 @@ def test_reference_supprimable_et_version_unique_signalee(
     wait_idle(window, qtbot)
     assert "1 fichier(s) mis à la Corbeille" in dialogs.infos[-1][1]
     page.refresh()
-    assert all(page.groups.item(r, 4).text() != reference for r in range(page.groups.rowCount()))
+    page.groups.selectAll()
+    assert all(page.members.item(r, 0).text() != reference for r in range(page.members.rowCount()))
     # Familles : le fichier compilé est un exemplaire unique, signalé avant confirmation.
     window.navigate("familles")
     families: Any = window.pages["familles"]

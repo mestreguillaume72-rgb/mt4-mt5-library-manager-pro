@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from PySide6.QtCore import (
+    QItemSelectionModel,
     QModelIndex,
     QObject,
     QPersistentModelIndex,
@@ -570,6 +571,9 @@ def make_table(
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
     )
     table.horizontalHeader().setHighlightSections(False)
+    # 2.2.2 : largeur des colonnes calculée sur les 300 premières lignes (et non sur des
+    # dizaines de milliers à chaque affichage).
+    table.horizontalHeader().setResizeContentsPrecision(300)
     table.setShowGrid(False)
     table.setWordWrap(False)
     table.setAlternatingRowColors(True)
@@ -642,16 +646,45 @@ class FlowLayout(QLayout):
 
 
 def fill_table(table: QTableWidget, rows: Sequence[Sequence[Any]]) -> None:
-    table.setSortingEnabled(False)
-    table.setRowCount(len(rows))
-    for r, row in enumerate(rows):
-        for c, value in enumerate(row):
-            item = QTableWidgetItem("" if value is None else str(value))
-            if isinstance(value, int | float) and not isinstance(value, bool):
-                item.setData(Qt.ItemDataRole.EditRole, value)
-            table.setItem(r, c, item)
+    """Remplit la liste. 2.2.2 : la sélection suit les **lignes** (valeur de la première
+    colonne : n° de fichier, de groupe…), pas leur position. Avant, après une mise à jour
+    (Corbeille, nouvel ordre), la ligne restait sélectionnée à la même place alors qu'elle
+    montrait un autre élément."""
+    model = table.selectionModel()
+    before = {
+        item.text()
+        for index in (model.selectedRows() if model is not None else [])
+        if (item := table.item(index.row(), 0)) is not None
+    }
+    blocked = table.blockSignals(True)
+    try:
+        table.clearSelection()
+        table.setSortingEnabled(False)
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                item = QTableWidgetItem("" if value is None else str(value))
+                if isinstance(value, int | float) and not isinstance(value, bool):
+                    item.setData(Qt.ItemDataRole.EditRole, value)
+                table.setItem(r, c, item)
+        after: set[str] = set()
+        if before and model is not None:
+            flags = (
+                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+            )
+            for r, row in enumerate(rows):
+                key = "" if not row or row[0] is None else str(row[0])
+                if key in before:
+                    model.select(table.model().index(r, 0), flags)
+                    after.add(key)
+                    if table.selectionMode() != QAbstractItemView.SelectionMode.MultiSelection:
+                        break
+    finally:
+        table.blockSignals(blocked)
     table.resizeColumnsToContents()
     update_count(table)
+    if before != after:
+        table.itemSelectionChanged.emit()
 
 
 def selected_value(table: QTableWidget, column: int = 0) -> str | None:

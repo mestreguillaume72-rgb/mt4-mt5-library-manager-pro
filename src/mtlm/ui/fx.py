@@ -678,9 +678,14 @@ class EnergyBar(QProgressBar):
 
 
 class Reveal(QWidget):
-    """Transition entre deux écrans (2.1) : un voile de nuit se lève pendant qu'une ligne
-    néon balaie l'écran de haut en bas. Posé par-dessus la pile des écrans, il ne capte pas
-    la souris et disparaît à la fin (aucun coût ensuite)."""
+    """Transition entre deux écrans (2.1) : une ligne néon balaie l'écran de haut en bas.
+
+    2.2.2 : seule une **bande fine** (28 points) se déplace — l'ancien voile couvrait tout
+    l'écran et obligeait à redessiner toute la page (tableaux compris) à chaque image : sur un
+    écran 5K, chaque changement d'onglet ramait. Posée par-dessus la pile des écrans, elle ne
+    capte pas la souris et disparaît à la fin (aucun coût ensuite)."""
+
+    BAND = 28
 
     def __init__(self, over: QWidget, duration: int = 280) -> None:
         super().__init__(over)
@@ -694,43 +699,38 @@ class Reveal(QWidget):
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._step)
         self._anim.finished.connect(self.hide)
-        over.installEventFilter(self)
         self.hide()
-
-    def eventFilter(self, watched: Any, event: Any) -> bool:
-        if event.type() == event.Type.Resize:
-            self.setGeometry(watched.rect())
-        return False
 
     def play(self) -> None:
         if not animations_enabled() or not self._over.isVisible():
             return
-        self.setGeometry(self._over.rect())
         self._progress = 0.0
+        self._place()
         self.raise_()
         self.show()
         self._anim.stop()
         self._anim.start()
 
+    def _place(self) -> None:
+        y = int(self._progress * self._over.height()) - self.BAND + 2
+        self.setGeometry(0, y, self._over.width(), self.BAND)
+
     def _step(self, value: Any) -> None:
         self._progress = float(value)
+        self._place()
         self.update()
 
     def paintEvent(self, _event: Any) -> None:
         w, h = float(self.width()), float(self.height())
         k = self._progress
         p = QPainter(self)
-        veil = QColor(NIGHT)
-        veil.setAlpha(int(200 * (1.0 - k)))
-        p.fillRect(QRectF(0, 0, w, h), veil)
-        y = k * h
-        band = QLinearGradient(0, y - 26, 0, y + 2)
+        band = QLinearGradient(0, 0, 0, h - 1.5)
         band.setColorAt(0.0, QColor(46, 230, 255, 0))
         band.setColorAt(1.0, QColor(46, 230, 255, int(110 * (1.0 - k))))
-        p.fillRect(QRectF(0, y - 26, w, 28), band)
+        p.fillRect(QRectF(0, 0, w, h - 1.5), band)
         line = QLinearGradient(0, 0, w, 0)
         line.setColorAt(0.0, QColor(233, 196, 106, 0))
         line.setColorAt(0.5, QColor(247, 220, 143, int(230 * (1.0 - k))))
         line.setColorAt(1.0, QColor(46, 230, 255, 0))
-        p.fillRect(QRectF(0, y, w, 1.5), line)
+        p.fillRect(QRectF(0, h - 1.5, w, 1.5), line)
         p.end()

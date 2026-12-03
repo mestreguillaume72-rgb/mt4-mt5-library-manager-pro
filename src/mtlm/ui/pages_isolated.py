@@ -9,7 +9,7 @@ validation : les originaux ne bougent pas.
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit
 
 from mtlm.app.families import FamilyRow, FamilyService
 from mtlm.core.i18n import tr
@@ -50,8 +50,24 @@ class IsolatedToolsPage(Page):
         self.search.returnPressed.connect(self.refresh)
         filters.addWidget(self.search, 1)
         self.layout_.addLayout(filters)
+        # 2.2.2 : une ligne = un outil et TOUS ses fichiers ; le détail est montré pour qu'on
+        # comprenne d'où viennent « 180 fichiers » pour un seul indicateur.
+        self.summary = QLabel("")
+        self.summary.setObjectName("cardHint")
+        self.summary.setWordWrap(True)
+        self.layout_.addWidget(self.summary)
         self.tools = make_table(
-            ["N°", tr("Nom"), tr("Plateforme"), tr("Fichiers"), tr("Versions"), tr("Groupe")],
+            [
+                "N°",
+                tr("Nom"),
+                tr("Plateforme"),
+                tr("Fichiers en tout"),
+                tr("Copies identiques"),
+                tr("Versions différentes"),
+                tr("Compilés EX4/EX5"),
+                "SET",
+                tr("Groupe"),
+            ],
             multi=True,
             noun=self.singular,
         )
@@ -95,6 +111,7 @@ class IsolatedToolsPage(Page):
         )
 
     def refresh(self) -> None:
+        rows = self._rows()
         fill_table(
             self.tools,
             [
@@ -103,11 +120,30 @@ class IsolatedToolsPage(Page):
                     r.display_name,
                     (r.platform or "").upper(),
                     r.members,
+                    r.copies,
                     r.versions,
+                    r.compiled,
+                    r.sets,
                     self.groups.get(r.id, ""),
                 )
-                for r in self._rows()
+                for r in rows
             ],
+        )
+        self.summary.setText(
+            tr(
+                "{v} {plural} différents. Une ligne = un {singular} avec TOUS ses fichiers : "
+                "{v2} fichiers en tout, dont {v3} copies identiques (doublons exacts, même sous "
+                "un autre nom), {v4} versions différentes, {v5} compilés EX4/EX5 et {v6} SET. "
+                "C'est pourquoi il y a beaucoup moins de lignes que de fichiers.",
+                v=f"{len(rows):,}".replace(",", " "),
+                plural=self.plural,
+                singular=self.singular,
+                v2=f"{sum(r.members for r in rows):,}".replace(",", " "),
+                v3=f"{sum(r.copies for r in rows):,}".replace(",", " "),
+                v4=f"{sum(r.versions for r in rows):,}".replace(",", " "),
+                v5=f"{sum(r.compiled for r in rows):,}".replace(",", " "),
+                v6=f"{sum(r.sets for r in rows):,}".replace(",", " "),
+            )
         )
 
     def _chosen(self) -> list[int]:

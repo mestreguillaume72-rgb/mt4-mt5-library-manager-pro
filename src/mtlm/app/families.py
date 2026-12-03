@@ -51,6 +51,9 @@ class FamilyRow:
     members: int
     versions: int
     tool_type: str = ""
+    copies: int = 0  # copies identiques (doublons exacts, même sous un autre nom)
+    compiled: int = 0  # fichiers compilés EX4/EX5 du même outil
+    sets: int = 0  # SET reliés à cet outil
 
 
 @dataclass(frozen=True)
@@ -174,32 +177,54 @@ class FamilyService:
         limit: int = 200,
         tool_type: str | None = None,
     ) -> list[FamilyRow]:
+        """Familles (un outil = toutes ses copies, versions, compilés et SET).
+
+        2.2.2 : le type principal de chaque famille est calculé en **un seul passage** (avant :
+        une sous-requête par famille, lente sur des dizaines de milliers de familles), et le
+        détail des fichiers est compté : copies identiques, compilés, SET."""
         clauses: list[str] = ["1 = 1"]
         params: list[object] = []
-        main_type = (
-            "(SELECT a.detected_type FROM family_member m JOIN file_analysis a"
-            " ON a.file_id = m.file_id WHERE m.family_id = ff.id AND a.detected_type IN"
-            f" ({','.join(repr(t) for t in CODE_TYPES)}) GROUP BY a.detected_type"
-            " ORDER BY count(*) DESC, a.detected_type LIMIT 1)"
-        )
         if tool_type:
-            clauses.append(f"{main_type} = ?")
+            clauses.append("mt.detected_type = ?")
             params.append(tool_type)
         if text:
             clauses.append("(ff.display_name LIKE ? OR ff.logical_key LIKE ?)")
             params += [f"%{text}%", f"%{text.casefold()}%"]
+        types = ",".join(repr(t) for t in CODE_TYPES)
         rows = self._conn.execute(
-            "SELECT ff.id, ff.display_name, ff.platform, ff.confidence, count(fm.file_id),"
+            "WITH counted AS (SELECT m.family_id, a.detected_type, count(*) AS n"
+            " FROM family_member m JOIN file_analysis a ON a.file_id = m.file_id"
+            f" WHERE a.detected_type IN ({types}) GROUP BY m.family_id, a.detected_type),"
+            " ranked AS (SELECT family_id, detected_type, row_number() OVER ("
+            " PARTITION BY family_id ORDER BY n DESC, detected_type) AS rk FROM counted),"
+            " mt AS (SELECT family_id, detected_type FROM ranked WHERE rk = 1)"
+            " SELECT ff.id, ff.display_name, ff.platform, ff.confidence, count(fm.file_id),"
             " count(CASE WHEN fm.relation IN ('version_variant', 'homonym_different',"
-            f" 'source_of') THEN 1 END), {main_type}"
+            " 'source_of') THEN 1 END), mt.detected_type,"
+            " count(CASE WHEN fm.relation IN ('exact_copy', 'renamed_copy') THEN 1 END),"
+            " count(CASE WHEN fm.relation = 'compiled_variant' THEN 1 END),"
+            " count(CASE WHEN fm.relation = 'set_for' THEN 1 END)"
             " FROM file_family ff JOIN family_member fm ON fm.family_id = ff.id"
             " JOIN file_record pf ON pf.id = fm.file_id AND pf.presence = 'present'"
+            " LEFT JOIN mt ON mt.family_id = ff.id"
             f" WHERE {' AND '.join(clauses)} GROUP BY ff.id HAVING count(fm.file_id) >= ?"
             " ORDER BY count(fm.file_id) DESC, ff.display_name LIMIT ?",
             (*params, min_members, limit),
         ).fetchall()
         return [
-            FamilyRow(int(r[0]), r[1], r[2], r[3], int(r[4]), int(r[5]), r[6] or "") for r in rows
+            FamilyRow(
+                int(r[0]),
+                r[1],
+                r[2],
+                r[3],
+                int(r[4]),
+                int(r[5]),
+                r[6] or "",
+                copies=int(r[7]),
+                compiled=int(r[8]),
+                sets=int(r[9]),
+            )
+            for r in rows
         ]
 
     def detail(self, family_id: int) -> tuple[FamilyRow, list[str], list[MemberRow]] | None:

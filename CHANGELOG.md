@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.2.2] — Vos remarques : sélection, onglets, doublons, robots et indicateurs isolés
+
+### Corrigé
+- **La sélection suit la ligne, pas sa place** : après une mise à jour d'une liste (Corbeille,
+  changement d'ordre, nouvel onglet), la ligne sélectionnée pouvait rester à la même place
+  alors qu'elle montrait un autre élément (« ça garde le premier doublon sélectionné »).
+- **Changement d'onglet plus fluide** : la transition néon ne redessine plus toute la page à
+  chaque image (lourd sur un écran 5K) ; seule une bande fine se déplace.
+- Largeur des colonnes calculée sur les premières lignes, et non sur des dizaines de milliers.
+
+### Plus clair
+- **Doublons** : chaque groupe montre le **nom du fichier** et son **type** (robot,
+  indicateur, script, SET, autre fichier MetaTrader, autre fichier), et un **filtre par
+  type** permet de ne voir que les robots, que les indicateurs en double, etc. Avant, seul
+  le n° du fichier de référence était affiché.
+- **Robots isolés / Indicateurs isolés** : une ligne = un outil avec **tous** ses fichiers.
+  Les colonnes détaillent maintenant ce que contient le nombre de fichiers : copies
+  identiques (doublons), versions différentes, compilés EX4/EX5 et SET, avec un résumé
+  en haut de la page.
+- Ces deux pages s'affichent environ deux fois plus vite (type de chaque outil calculé en
+  un seul passage ; résultats identiques).
+
 ## [2.2.1] — Premier lancement après une mise à jour : une fenêtre au lieu d'une icône qui rebondit
 
 ### Corrigé

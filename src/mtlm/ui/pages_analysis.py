@@ -851,6 +851,16 @@ class FamiliesPage(Page):
         )
 
 
+GROUP_KINDS = {
+    "ea": "robot",
+    "indicator": "indicateur",
+    "script": "script",
+    "set": "SET",
+    "metatrader": "autre MetaTrader",
+    "autre": "autre fichier",
+}
+
+
 class DuplicatesPage(Page):
     key, title, icon = "doublons", "Doublons", "👯"
     subtitle = (
@@ -871,16 +881,33 @@ class DuplicatesPage(Page):
         tabs = QTabWidget()
         exact = QWidget()
         exact_layout = QVBoxLayout(exact)
+        # 2.2.2 : filtre par type, et le nom du fichier dans chaque groupe (avant : seulement
+        # le n° du fichier de référence, on ne savait pas ce que contenait le groupe).
+        self.group_kind = QComboBox()
+        self.group_kind.setAccessibleName(tr("Type de fichiers en double"))
+        for label, value in (
+            (tr("Tous les fichiers en double"), None),
+            (tr("Robots (EA)"), "ea"),
+            (tr("Indicateurs"), "indicator"),
+            (tr("Scripts"), "script"),
+            ("SET", "set"),
+            (tr("Autres fichiers MetaTrader (EX4/EX5, includes, DLL…)"), "metatrader"),
+            (tr("Autres fichiers (images, documents, archives…)"), "autre"),
+        ):
+            self.group_kind.addItem(label, value)
+        self.group_kind.currentIndexChanged.connect(lambda _i: self.refresh())
+        exact_layout.addWidget(self.group_kind)
         self.groups = make_table(
             [
                 tr("Groupe"),
-                tr("Fichiers"),
+                tr("Nom du fichier"),
+                tr("Type"),
+                tr("Copies"),
                 tr("Taille"),
-                "SHA-256",
-                tr("Référence"),
                 tr("Choisie par vous"),
+                "SHA-256",
             ],
-            badge_columns=(5,),
+            badge_columns=(2, 5),
             multi=True,
             noun="groupe",
         )
@@ -996,13 +1023,14 @@ class DuplicatesPage(Page):
             [
                 (
                     g.id,
+                    g.name,
+                    tr(GROUP_KINDS.get(g.kind, g.kind)),
                     g.member_count,
                     human_size(g.size),
+                    tr("oui") if g.reference_chosen_by_user else tr("non"),
                     g.sha256_hex[:20],
-                    g.reference_file_id,
-                    "oui" if g.reference_chosen_by_user else "non",
                 )
-                for g in service.groups(limit=5000)
+                for g in service.groups(limit=5000, kind=self.group_kind.currentData())
             ],
         )
         labels = {

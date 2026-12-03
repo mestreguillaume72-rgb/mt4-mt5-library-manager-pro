@@ -40,7 +40,8 @@ def test_robots_isoles_groupes_et_dossier_par_robot(
     page.tools.selectRow(_row(page, "Gold Robot"))
     dialogs.texts.append("Or")
     click(window, qtbot, "robots_isoles.grouper")
-    assert page.tools.item(_row(page, "Gold Robot"), 5).text() == "Or"
+    assert page.tools.item(_row(page, "Gold Robot"), 8).text() == "Or"
+    assert "2 robots différents" in page.summary.text()
     click(window, qtbot, "robots_isoles.tout_outils")
     dest = tmp_path / "Dest"
     dest.mkdir()

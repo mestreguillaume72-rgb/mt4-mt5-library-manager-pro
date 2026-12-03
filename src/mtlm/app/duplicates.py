@@ -52,6 +52,10 @@ def reference_rank(rel_path: str, mtime_ns: int, file_id: int, certainty: int) -
     return (noisy, certainty, len(rel_path), mtime_ns, file_id)
 
 
+#: Extensions des autres fichiers MetaTrader (sources, compilés, includes, bibliothèques…).
+METATRADER_EXTS = "'mq4', 'mq5', 'ex4', 'ex5', 'mqh', 'dll', 'tpl', 'chr', 'mqproj'"
+
+
 class DuplicateError(MtlmError):
     """Groupe ou fichier inconnu, ou choix de référence invalide."""
 
@@ -77,6 +81,8 @@ class GroupRow:
     member_count: int
     reference_file_id: int | None
     reference_chosen_by_user: bool
+    name: str = ""  # nom du fichier de référence (2.2.2)
+    kind: str = "autre"  # robot, indicateur, script, SET, autre fichier MetaTrader, autre
 
 
 @dataclass(frozen=True)
@@ -320,14 +326,27 @@ class DuplicateService:
                         summary.similar_sets += 1
 
     # ---- consultation ------------------------------------------------------------------------
-    def groups(self, limit: int = 200, after_id: int = 0) -> list[GroupRow]:
+    def groups(
+        self, limit: int = 200, after_id: int = 0, kind: str | None = None
+    ) -> list[GroupRow]:
+        """Groupes de doublons exacts, avec le nom et le type du fichier (2.2.2) ;
+        ``kind`` : seulement les robots (« ea »), indicateurs, scripts, SET (« set »), autres
+        fichiers MetaTrader (« metatrader ») ou autres fichiers (« autre »)."""
         return [
-            GroupRow(int(r[0]), bytes(r[1]).hex(), int(r[2]), int(r[3]), r[4], bool(r[5]))
+            GroupRow(
+                int(r[0]), bytes(r[1]).hex(), int(r[2]), int(r[3]), r[4], bool(r[5]), r[6], r[7]
+            )
             for r in self._conn.execute(
-                "SELECT id, sha256, size, member_count, reference_file_id,"
-                " reference_chosen_by_user FROM duplicate_group WHERE id > ?"
-                " ORDER BY size * (member_count - 1) DESC, id LIMIT ?",
-                (after_id, limit),
+                "SELECT * FROM (SELECT g.id, g.sha256, g.size, g.member_count,"
+                " g.reference_file_id, g.reference_chosen_by_user, coalesce(f.name, ''),"
+                " CASE WHEN f.ext = 'set' THEN 'set'"
+                " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
+                f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END AS kind,"
+                " g.size * (g.member_count - 1) AS wasted"
+                " FROM duplicate_group g LEFT JOIN file_record f ON f.id = g.reference_file_id"
+                " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id WHERE g.id > ?)"
+                " WHERE (? IS NULL OR kind = ?) ORDER BY wasted DESC, id LIMIT ?",
+                (after_id, kind, kind, limit),
             )
         ]
 

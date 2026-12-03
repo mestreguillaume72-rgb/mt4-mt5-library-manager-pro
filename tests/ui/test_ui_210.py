@@ -58,6 +58,7 @@ def test_logo_barre_et_transition(animated: object) -> None:
     reveal = win._reveal  # type: ignore[attr-defined]
     win.navigate("analyse")  # type: ignore[attr-defined]
     assert reveal.isVisible()
+    assert reveal.height() <= fx.Reveal.BAND  # bande fine : la page n'est pas redessinée
     _run(0.6)
     assert not reveal.isVisible()  # disparaît : aucun coût ensuite
     win.grab()  # type: ignore[attr-defined]
