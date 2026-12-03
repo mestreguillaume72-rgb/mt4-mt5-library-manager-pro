@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.5.1] — Consulter avant de choisir
+
+### Nouveau
+- **Rassembler : voir le contenu de chaque choix.** Dans « Jusqu'où remonter ? », un clic
+  sur un choix (le fichier seul, son dossier, le dossier au-dessus…) affiche à droite tout
+  ce qu'il contient, dossiers et sous-dossiers compris, avec le nombre de fichiers. Vous
+  validez quand vous êtes sûr ; la case « Faire pareil pour les autres » reste disponible.
+- **Explorer : « Ouvrir le dossier du fichier choisi »** et **« Dossier au-dessus »** pour
+  consulter tout ce que contient un dossier (sous-dossiers compris) et remonter d'un cran à
+  chaque clic. Rien n'est modifié.
+
+### Changé
+- Dans un dossier ouvert, Explorer montre **tout** son contenu (la recherche, l'extension
+  et le type ont servi à le trouver).
+
 ## [2.5.0] — Explorer : rassembler dans un nouveau dossier
 
 ### Nouveau

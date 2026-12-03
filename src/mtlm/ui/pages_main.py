@@ -1261,6 +1261,12 @@ class ExplorerPage(Page):
         self.layout_.addWidget(self.folders)
         self.button_row(
             self.btn("ouvrir_dossier", tr("Voir les fichiers de ce dossier"), self.open_folder),
+            self.btn(
+                "dossier_du_fichier",
+                tr("Ouvrir le dossier du fichier choisi"),
+                self.open_file_folder,
+            ),
+            self.btn("dossier_parent", tr("Dossier au-dessus"), self.folder_up),
             self.btn("tous_dossiers", tr("Revenir à tous les dossiers"), self.leave_folder),
         )
         self._folder: tuple[int, str] | None = None
@@ -1300,15 +1306,20 @@ class ExplorerPage(Page):
         self._cursors: list[int] = [0]
 
     def _filter(self) -> FileFilter:
+        if self._folder is not None:
+            # dossier ouvert : on consulte TOUT ce qu'il contient (sous-dossiers compris) ;
+            # la recherche et les filtres ont servi à le trouver (2.5.0)
+            return FileFilter(
+                presence="missing" if self.missing.isChecked() else "present",
+                folder=self._folder,
+            )
         return FileFilter(
             extensions=tuple(self.ext.text().replace(",", " ").split()),
             presence="missing" if self.missing.isChecked() else "present",
-            # dans un dossier ouvert : tous ses fichiers (la recherche a servi à le trouver)
-            text=None if self._folder is not None else self.text.text().strip() or None,
+            text=self.text.text().strip() or None,
             detected_type=self.kind.currentData(),
             platform=self.platform.currentData(),
             names_only=True,
-            folder=self._folder,
         )
 
     def _load_folders(self) -> None:
@@ -1367,7 +1378,7 @@ class ExplorerPage(Page):
             if same is not None:
                 units.append(levels[min(same, len(levels) - 1)])
                 continue
-            items = [
+            options = [
                 (
                     str(depth),
                     tr("Le fichier seul : {name}", name=level.name)
@@ -1378,40 +1389,30 @@ class ExplorerPage(Page):
                         files=level.files,
                         size=human_size(level.size),
                     ),
+                    gather.contents(level),
                 )
                 for depth, level in enumerate(levels)
             ]
             left = len(files) - number - 1
-            if left:
-                items.append(
-                    (
-                        "same",
-                        tr("Faire pareil pour les {v} autre(s) fichier(s) choisi(s)", v=left),
-                    )
-                )
-            chosen = self.app.dialogs.choose_items(
+            answer = self.app.dialogs.choose_level(
                 self,
                 tr("Jusqu'où remonter ?"),
                 tr(
-                    "« {path} » : que prendre ? Cochez UN choix : le fichier seul, son "
-                    "dossier ou un dossier au-dessus.",
+                    "« {path} » : que prendre ? Cliquez sur un choix pour voir à droite tout "
+                    "ce qu'il contient (dossiers et sous-dossiers), puis validez.",
                     path=levels[0].rel,
                 ),
-                items,
+                options,
+                tr("Faire pareil pour les {v} autre(s) fichier(s) choisi(s)", v=left)
+                if left
+                else None,
             )
-            if chosen is None:
+            if answer is None:
                 return None
-            depths = [int(c) for c in chosen if c.isdigit()]
-            if len(depths) != 1:
-                self.app.dialogs.info(
-                    self.win,
-                    tr("Rassembler"),
-                    tr("Cochez un seul choix (le fichier ou un dossier) : rien n'est fait."),
-                )
-                return None
-            units.append(levels[depths[0]])
-            if "same" in chosen:
-                same = depths[0]
+            depth = int(answer[0])
+            units.append(levels[depth])
+            if answer[1]:
+                same = depth
         return units
 
     def gather(self) -> None:
@@ -1540,6 +1541,41 @@ class ExplorerPage(Page):
         self._cursors = [0]
         self._load()
 
+    def open_file_folder(self) -> None:
+        """Consulter : tout ce que contient le dossier du fichier choisi (sous-dossiers
+        compris)."""
+        value = selected_value(self.table)
+        if value is None or not value.isdigit():
+            self.app.dialogs.info(
+                self.win, tr("Dossier"), tr("Cliquez d'abord sur un fichier de la liste.")
+            )
+            return
+        row = self.conn.execute(
+            "SELECT root_id, rel_path FROM file_record WHERE id = ?", (int(value),)
+        ).fetchone()
+        if row is None:
+            return
+        self._folder = (int(row[0]), str(row[1]).rpartition("/")[0])
+        self._cursors = [0]
+        self._load()
+
+    def folder_up(self) -> None:
+        """Consulter le dossier au-dessus de celui qui est ouvert."""
+        if self._folder is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossier"),
+                tr("Ouvrez d'abord un dossier (celui d'un fichier ou de la liste des dossiers)."),
+            )
+            return
+        root_id, rel = self._folder
+        if not rel:
+            self.app.status(tr("Vous êtes déjà en haut de la bibliothèque."))
+            return
+        self._folder = (root_id, rel.rpartition("/")[0])
+        self._cursors = [0]
+        self._load()
+
     def leave_folder(self) -> None:
         self._folder = None
         self._cursors = [0]
@@ -1576,7 +1612,7 @@ class ExplorerPage(Page):
         start = (len(self._cursors) - 1) * self.PAGE_SIZE
         self.counter.setText(
             (
-                tr("Dans le dossier « {v} » : ", v=self._folder[1])
+                tr("Dans le dossier « {v} » : ", v=self._folder[1] or "/")
                 if self._folder is not None
                 else ""
             )

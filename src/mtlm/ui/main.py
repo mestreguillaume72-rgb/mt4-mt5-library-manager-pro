@@ -135,6 +135,16 @@ class AutoDialogs:
     def open_url(self, url: str) -> None:
         return None  # l'auto-diagnostic n'ouvre jamais le navigateur
 
+    def choose_level(
+        self,
+        parent: object,
+        title: str,
+        text: str,
+        options: list[tuple[str, str, list[str]]],
+        same_label: str | None = None,
+    ) -> tuple[str, bool] | None:
+        return None  # l'auto-diagnostic ne déplace rien
+
     def choose_items(
         self, parent: object, title: str, text: str, items: list[tuple[str, str]]
     ) -> list[str] | None:

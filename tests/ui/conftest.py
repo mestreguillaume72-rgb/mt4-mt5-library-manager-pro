@@ -34,6 +34,8 @@ class FakeDialogs:
         self.offered: list[list[tuple[str, str]]] = []
         self.texts: list[str | None] = []  # réponses programmées des saisies de texte
         self.urls: list[str] = []  # pages qui auraient été ouvertes dans le navigateur
+        self.levels: list[tuple[str, bool] | None] = []  # réponses programmées (niveau)
+        self.level_offers: list[list[tuple[str, str, list[str]]]] = []
 
     def choose_directory(self, parent: QWidget, title: str) -> Path | None:
         return self.directories.pop(0) if self.directories else None
@@ -56,6 +58,17 @@ class FakeDialogs:
 
     def open_url(self, url: str) -> None:
         self.urls.append(url)
+
+    def choose_level(
+        self,
+        parent: QWidget,
+        title: str,
+        text: str,
+        options: list[tuple[str, str, list[str]]],
+        same_label: str | None = None,
+    ) -> tuple[str, bool] | None:
+        self.level_offers.append(options)
+        return self.levels.pop(0) if self.levels else None
 
     def choose_items(
         self, parent: QWidget, title: str, text: str, items: list[tuple[str, str]]

@@ -65,6 +65,19 @@ class Dialogs(Protocol):
         """Ouvre une page dans le navigateur de l'utilisateur (seulement sur son clic)."""
         ...
 
+    def choose_level(
+        self,
+        parent: QWidget,
+        title: str,
+        text: str,
+        options: list[tuple[str, str, list[str]]],
+        same_label: str | None = None,
+    ) -> tuple[str, bool] | None:
+        """Un seul choix parmi ``(clé, libellé, contenu)`` ; un clic sur un choix montre son
+        contenu (dossiers et sous-dossiers) pour vérifier avant de valider. Retourne la clé
+        choisie et la case « faire pareil pour les suivants », ou ``None`` si annulé."""
+        ...
+
     def choose_items(
         self, parent: QWidget, title: str, text: str, items: list[tuple[str, str]]
     ) -> list[str] | None:
@@ -74,6 +87,86 @@ class Dialogs(Protocol):
 
 
 class QtDialogs:
+    def choose_level(
+        self,
+        parent: QWidget,
+        title: str,
+        text: str,
+        options: list[tuple[str, str, list[str]]],
+        same_label: str | None = None,
+    ) -> tuple[str, bool] | None:
+        from PySide6.QtWidgets import (
+            QCheckBox,
+            QDialog,
+            QDialogButtonBox,
+            QHBoxLayout,
+            QListWidget,
+            QTreeWidget,
+            QTreeWidgetItem,
+            QVBoxLayout,
+        )
+
+        dialog = QDialog(parent)
+        dialog.setWindowTitle(title)
+        dialog.resize(1100, 620)
+        layout = QVBoxLayout(dialog)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        row = QHBoxLayout()
+        choices = QListWidget()
+        for _key, caption, _content in options:
+            choices.addItem(caption)
+        tree = QTreeWidget()
+        tree.setHeaderLabels([tr("Contenu du choix (cliquez un choix à gauche)")])
+        info = QLabel()
+        info.setObjectName("cardHint")
+
+        def show(index: int) -> None:
+            tree.clear()
+            if index < 0:
+                return
+            content = options[index][2]
+            nodes: dict[str, QTreeWidgetItem] = {}
+            for path in content:
+                parts = path.split("/")
+                parent_item: QTreeWidgetItem | None = None
+                for depth in range(len(parts)):
+                    key = "/".join(parts[: depth + 1])
+                    node = nodes.get(key)
+                    if node is None:
+                        icon = "📄 " if depth == len(parts) - 1 else "📁 "
+                        node = QTreeWidgetItem([icon + parts[depth]])
+                        if parent_item is None:
+                            tree.addTopLevelItem(node)
+                        else:
+                            parent_item.addChild(node)
+                        nodes[key] = node
+                    parent_item = node
+            tree.expandToDepth(1)
+            info.setText(tr("{v} fichier(s) dans ce choix.", v=len(content)))
+
+        choices.currentRowChanged.connect(show)
+        row.addWidget(choices, 2)
+        right = QVBoxLayout()
+        right.addWidget(tree, 1)
+        right.addWidget(info)
+        row.addLayout(right, 3)
+        layout.addLayout(row, 1)
+        same = QCheckBox(same_label or "")
+        same.setVisible(bool(same_label))
+        layout.addWidget(same)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        choices.setCurrentRow(0)
+        if dialog.exec() != QDialog.DialogCode.Accepted or choices.currentRow() < 0:
+            return None
+        return options[choices.currentRow()][0], same.isChecked()
+
     def open_url(self, url: str) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices

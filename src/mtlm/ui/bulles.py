@@ -80,6 +80,10 @@ ACTION_TIPS: dict[str, str] = {
     "familles.prix": "Indique le prix de la famille choisie (ex. 49, 49,90 €, $120). Il est "
     "gardé d'une analyse à l'autre et compté une seule fois dans la valeur du stock.",
     "familles.retirer_prix": "Retire le prix de la famille choisie.",
+    "explorateur.dossier_du_fichier": "Montre tout ce que contient le dossier du fichier "
+    "choisi, sous-dossiers compris (colonne « Dossier »). Rien n'est modifié.",
+    "explorateur.dossier_parent": "Montre le dossier au-dessus de celui qui est ouvert, avec "
+    "tout son contenu. Rien n'est modifié.",
     "explorateur.rassembler": "Met les fichiers choisis (et/ou les dossiers choisis dans la "
     "liste des dossiers) dans un nouveau dossier. Pour chaque fichier, vous décidez jusqu'où "
     "remonter : le fichier seul, son dossier, ou un dossier au-dessus. Déplacer (annulable) "

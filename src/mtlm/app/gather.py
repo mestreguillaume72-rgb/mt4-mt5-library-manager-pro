@@ -141,6 +141,23 @@ class GatherService:
             folder = folder.rpartition("/")[0]
         return found
 
+    def contents(self, level: Level, limit: int = 3000) -> list[str]:
+        """Ce que contient un choix, pour le vérifier : chemins à partir du dossier choisi
+        (son nom en premier), sous-dossiers compris ; le nom du fichier pour un fichier."""
+        if not level.is_folder:
+            return [level.name]
+        prefix = level.rel + "/"
+        start = len(level.rel.rpartition("/")[0])
+        start = start + 1 if start else 0
+        return [
+            str(r[0])[start:]
+            for r in self._conn.execute(
+                "SELECT rel_path FROM file_record WHERE root_id = ? AND presence = 'present'"
+                " AND substr(rel_path, 1, ?) = ? ORDER BY rel_path LIMIT ?",
+                (level.root_id, len(prefix), prefix, limit),
+            )
+        ]
+
     def folder_level(self, root_id: int, folder: str) -> Level:
         files, total = self._count(root_id, folder)
         return Level(root_id, folder, True, files, total)
