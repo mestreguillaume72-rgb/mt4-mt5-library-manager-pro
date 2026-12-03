@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.2] — Correctif
+
+### Corrigé
+- « Recommencer l'analyse à zéro » échouait (« FOREIGN KEY constraint failed ») si un
+  fichier rangé (SET avec son robot) ou rassemblé depuis Explorer avait ensuite disparu du
+  disque. Ces fichiers sont désormais gardés dans l'historique, comme ceux de la Corbeille.
+
 ## [2.5.1] — Consulter avant de choisir
 
 ### Nouveau

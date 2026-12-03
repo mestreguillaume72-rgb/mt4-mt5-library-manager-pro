@@ -201,3 +201,22 @@ def test_autre_disque_copie_verifiee_puis_corbeille(
     assert failed.moved == 0 and failed.failed
     assert (lib / "Vrac" / "Scalper_EURUSD.set").exists()
     assert not (lib / "Robots" / "Scalper_EURUSD.set").exists()
+
+
+def test_analyse_a_zero_apres_un_rangement(tmp_path: Path, ctx: AppContext) -> None:
+    """Un fichier rangé puis disparu n'empêche pas « Recommencer à zéro » (2.5.2)."""
+    from mtlm.app.reset import ResetService
+
+    lib = tmp_path / "lib"
+    build(lib)
+    analyse(ctx, lib)
+    link(ctx, "Vrac/Scalper_EURUSD.set", "Robots/Scalper.mq4")
+    known = ids(ctx)
+    moves = service(ctx)
+    moves.execute(
+        moves.plan([known["Vrac/Scalper_EURUSD.set"]], known["Robots/Scalper.mq4"], "robot_folder")
+    )
+    ctx.conn.execute("UPDATE file_record SET presence = 'missing'")
+    summary = ResetService(ctx.conn, ctx.journal).reset()
+    assert summary.files_forgotten >= 1
+    assert ctx.conn.execute("SELECT count(*) FROM move_entry").fetchone()[0] == 1

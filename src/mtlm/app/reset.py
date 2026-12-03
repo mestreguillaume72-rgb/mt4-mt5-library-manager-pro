@@ -52,6 +52,8 @@ _HISTORY = (
     "SELECT file_id FROM organize_item",
     "SELECT collision_of FROM organize_item WHERE collision_of IS NOT NULL",
     "SELECT archive_file_id FROM archive_extraction",
+    "SELECT file_id FROM move_entry",  # rangements et rassemblements (annulables)
+    "SELECT robot_file_id FROM move_batch",
 )
 
 
