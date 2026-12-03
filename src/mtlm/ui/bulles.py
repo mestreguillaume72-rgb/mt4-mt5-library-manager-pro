@@ -50,6 +50,10 @@ ACTION_TIPS: dict[str, str] = {
     "explorateur.precedente": "Affiche la page précédente de la liste.",
     "explorateur.suivante": "Affiche la page suivante de la liste.",
     "explorateur.detail": "Ouvre la fiche complète du fichier choisi.",
+    "explorateur.ouvrir_dossier": "Montre tous les fichiers du dossier cliqué dans la liste des "
+    "dossiers trouvés (et de ses sous-dossiers).",
+    "explorateur.tous_dossiers": "Quitte le dossier ouvert : la liste montre de nouveau les "
+    "fichiers de tous les dossiers.",
     "detail.afficher": "Affiche la fiche du fichier dont vous avez saisi le numéro.",
     "detail.famille": "Ouvre la famille (versions, copies, SET, fichiers liés) de ce fichier.",
     "detail.associations": "Ouvre les SET associés à ce robot, ou les robots de ce SET.",

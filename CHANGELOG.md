@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.2.3] — Explorer : recherche par nom de fichier, dossiers à part
+
+### Changé
+- **La recherche d'Explorer porte sur le nom des fichiers**, plus sur leur chemin : un robot
+  « Gold » rangé dans un dossier « FTMO » ne sort plus quand on cherche « ftmo ». Une
+  archive ZIP/RAR dont le nom contient le mot est bien trouvée.
+- **Les dossiers dont le nom correspond sont listés à part**, au-dessus des fichiers, avec
+  ce qu'ils contiennent (robots, indicateurs, scripts, SET, autres fichiers) et leur
+  emplacement. « Voir les fichiers de ce dossier » (ou un double-clic) montre tous leurs
+  fichiers ; « Revenir à tous les dossiers » reprend la recherche.
+
 ## [2.2.2] — Vos remarques : sélection, onglets, doublons, robots et indicateurs isolés
 
 ### Corrigé

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mtlm.app.deletion import DeletionService
-from mtlm.app.inventory import FileFilter, InventoryService
+from mtlm.app.inventory import FOLDER_KINDS, FileFilter, InventoryService
 from mtlm.app.jobs import JobStore
 from mtlm.app.organize import OrganizeService, Preview
 from mtlm.app.pipeline import STEPS, run_steps
@@ -1191,8 +1191,8 @@ class AnalysisPage(Page):
 class ExplorerPage(Page):
     key, title, icon = "explorateur", "Explorer", "🗂"
     subtitle = (
-        "Tous les fichiers analysés. Cherchez par nom (les accents sont ignorés) et filtrez "
-        "par type ou plateforme ; double-cliquez pour le détail."
+        "Tous les fichiers analysés. Cherchez par nom de fichier (les accents sont ignorés) et "
+        "filtrez par type ou plateforme ; double-cliquez pour le détail."
     )
     PAGE_SIZE = 500
 
@@ -1201,7 +1201,7 @@ class ExplorerPage(Page):
         form = QFormLayout()
         self.text = QLineEdit()
         self.text.setPlaceholderText(
-            tr("Nom, chemin, description… (sans tenir compte des accents)")
+            tr("Nom du fichier ou du dossier (sans tenir compte des accents)")
         )
         self.text.returnPressed.connect(self.search)
         self.ext = QLineEdit()
@@ -1231,6 +1231,25 @@ class ExplorerPage(Page):
             self.btn("suivante", tr("Page suivante"), self.next),
             self.btn("detail", tr("Afficher le détail"), self.open_detail),
         )
+        # 2.2.3 : les dossiers dont le NOM correspond sont listés à part, avec leur contenu ;
+        # un double-clic montre leurs fichiers.
+        self.folders_label = QLabel()
+        self.folders_label.setObjectName("cardHint")
+        self.layout_.addWidget(self.folders_label)
+        self.folders = make_table(
+            [tr("Dossier"), tr("Contenu"), tr("Fichiers"), tr("Emplacement")],
+            noun=tr("dossier"),
+        )
+        self.folders.setMaximumHeight(220)
+        self.folders.setVisible(False)
+        self.folders.doubleClicked.connect(lambda _i: self.open_folder())
+        self.layout_.addWidget(self.folders)
+        self.button_row(
+            self.btn("ouvrir_dossier", tr("Voir les fichiers de ce dossier"), self.open_folder),
+            self.btn("tous_dossiers", tr("Revenir à tous les dossiers"), self.leave_folder),
+        )
+        self._folder: tuple[int, str] | None = None
+        self._folder_rows: list[tuple[int, str]] = []
         self.counter = QLabel()
         self.layout_.addWidget(self.counter)
         self.table = make_table(
@@ -1255,10 +1274,63 @@ class ExplorerPage(Page):
         return FileFilter(
             extensions=tuple(self.ext.text().replace(",", " ").split()),
             presence="missing" if self.missing.isChecked() else "present",
-            text=self.text.text().strip() or None,
+            # dans un dossier ouvert : tous ses fichiers (la recherche a servi à le trouver)
+            text=None if self._folder is not None else self.text.text().strip() or None,
             detected_type=self.kind.currentData(),
             platform=self.platform.currentData(),
+            names_only=True,
+            folder=self._folder,
         )
+
+    def _load_folders(self) -> None:
+        text = self.text.text().strip()
+        matches = InventoryService(self.conn).folders_matching(text) if text else []
+        self._folder_rows = [(m.root_id, m.rel_dir) for m in matches]
+        labels = {
+            "ea": tr("robot(s)"),
+            "indicator": tr("indicateur(s)"),
+            "script": tr("script(s)"),
+            "set": "SET",
+            "other": tr("autre(s) fichier(s)"),
+        }
+        fill_table(
+            self.folders,
+            [
+                (
+                    m.name,
+                    " · ".join(f"{m.kinds[k]} {labels[k]}" for k in FOLDER_KINDS if m.kinds.get(k)),
+                    m.files,
+                    m.rel_dir,
+                )
+                for m in matches
+            ],
+        )
+        self.folders.setVisible(bool(matches))
+        self.folders_label.setText(
+            tr(
+                "{v} dossier(s) dont le nom correspond à « {v2} » (double-cliquez pour voir "
+                "leurs fichiers). Les fichiers listés plus bas sont ceux dont le NOM correspond : "
+                "un fichier n'apparaît pas juste parce qu'il est rangé dans un de ces dossiers.",
+                v=len(matches),
+                v2=text,
+            )
+            if matches
+            else ""
+        )
+
+    def open_folder(self) -> None:
+        rows = self.folders.selectionModel().selectedRows()
+        if not rows:
+            self.app.dialogs.info(self.win, tr("Dossier"), tr("Cliquez d'abord sur un dossier."))
+            return
+        self._folder = self._folder_rows[rows[0].row()]
+        self._cursors = [0]
+        self._load()
+
+    def leave_folder(self) -> None:
+        self._folder = None
+        self._cursors = [0]
+        self._load()
 
     def _load(self) -> None:
         service = InventoryService(self.conn)
@@ -1290,7 +1362,12 @@ class ExplorerPage(Page):
         )
         start = (len(self._cursors) - 1) * self.PAGE_SIZE
         self.counter.setText(
-            tr(
+            (
+                tr("Dans le dossier « {v} » : ", v=self._folder[1])
+                if self._folder is not None
+                else ""
+            )
+            + tr(
                 "{total} fichier(s) correspondant(s) — affichés {v} à {v2}",
                 total=total,
                 v=start + 1 if rows else 0,
@@ -1305,6 +1382,8 @@ class ExplorerPage(Page):
 
     def search(self) -> None:
         self._cursors = [0]
+        self._folder = None  # une nouvelle recherche porte sur tous les dossiers
+        self._load_folders()
         self._load()
 
     def next(self) -> None:

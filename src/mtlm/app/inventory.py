@@ -6,7 +6,10 @@ Pagination « par clé » (``id > dernier_id``) : stable et rapide à 100 000 li
 
 from __future__ import annotations
 
+import re
 import sqlite3
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 
 from mtlm.formats.signatures import EXPECTED, LABELS
@@ -54,6 +57,43 @@ class FileFilter:
     file_type: str | None = None
     detected_type: str | None = None
     platform: str | None = None
+    #: 2.2.3 : la recherche ne regarde que le **nom du fichier** (pas ses dossiers : un robot
+    #: « Gold » rangé dans un dossier « FTMO » ne sort pas quand on cherche « ftmo »).
+    names_only: bool = False
+    #: (source, dossier relatif) : seulement les fichiers de ce dossier (et en dessous).
+    folder: tuple[int, str] | None = None
+
+
+@dataclass(frozen=True)
+class FolderMatch:
+    """Dossier dont le **nom** correspond à la recherche, avec ce qu'il contient."""
+
+    root_id: int
+    rel_dir: str
+    name: str
+    files: int
+    kinds: dict[str, int]
+
+
+#: Ce que contient un dossier, dans l'ordre d'affichage.
+FOLDER_KINDS = ("ea", "indicator", "script", "set", "other")
+
+
+def _fold(text: str) -> str:
+    """Minuscules, sans accents (comme la recherche plein texte)."""
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c)
+    )
+
+
+def _tokens(text: str) -> list[str]:
+    return [t for t in re.split(r"[\W_]+", _fold(text)) if t]
+
+
+def name_matches(name: str, words: list[str]) -> bool:
+    """Chaque mot cherché commence un mot du nom (même règle que la recherche des fichiers)."""
+    tokens = _tokens(name)
+    return all(any(t.startswith(w) for t in tokens) for w in words)
 
 
 @dataclass
@@ -82,10 +122,13 @@ _COLUMNS = (
 )
 
 
-def _fts_query(text: str) -> str:
+def _fts_query(text: str, column: str | None = None) -> str:
     # Chaque mot devient un préfixe entre guillemets : aucune syntaxe FTS injectable.
     words = [w.replace('"', '""') for w in text.split() if w]
-    return " ".join(f'"{w}"*' for w in words)
+    query = " ".join(f'"{w}"*' for w in words)
+    if column and query:
+        return f"{column} : ({query})"  # seulement dans cette colonne (nom du fichier…)
+    return query
 
 
 class InventoryService:
@@ -116,8 +159,13 @@ class InventoryService:
         if flt.platform is not None:
             clauses.append("f.id IN (SELECT file_id FROM file_analysis WHERE platform = ?)")
             params.append(flt.platform)
+        if flt.folder is not None:
+            root_id, rel_dir = flt.folder
+            prefix = f"{rel_dir}/" if rel_dir else ""
+            clauses.append("f.root_id = ? AND substr(f.rel_path, 1, ?) = ?")
+            params += [root_id, len(prefix), prefix]
         if flt.text:
-            query = _fts_query(flt.text)
+            query = _fts_query(flt.text, "name" if flt.names_only else None)
             if query:
                 clauses.append("f.id IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)")
                 params.append(query)
@@ -145,6 +193,41 @@ class InventoryService:
             params,
         ).fetchone()
         return int(row[0])
+
+    def folders_matching(self, text: str, limit: int = 300) -> list[FolderMatch]:
+        """Dossiers dont le **nom** contient les mots cherchés (2.2.3), avec leur contenu :
+        robots, indicateurs, scripts, SET et autres fichiers (tout ce qui est dessous)."""
+        query = _fts_query(text, "rel_path")
+        words = _tokens(text)
+        if not query or not words:
+            return []
+        found: dict[tuple[int, str], Counter[str]] = {}
+        for root_id, rel_path, ext, detected in self._conn.execute(
+            "SELECT f.root_id, f.rel_path, f.ext, a.detected_type FROM file_record f"
+            " JOIN source_root s ON s.id = f.root_id"
+            " LEFT JOIN file_analysis a ON a.file_id = f.id"
+            " WHERE s.status <> 'removed' AND f.presence = 'present'"
+            " AND f.id IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)",
+            (query,),
+        ):
+            parts = str(rel_path).split("/")[:-1]
+            kind = (
+                "set"
+                if ext == "set"
+                else detected
+                if detected in ("ea", "indicator", "script")
+                else "other"
+            )
+            for depth, part in enumerate(parts):
+                if name_matches(part, words):
+                    key = (int(root_id), "/".join(parts[: depth + 1]))
+                    found.setdefault(key, Counter())[kind] += 1
+        matches = [
+            FolderMatch(root_id, rel_dir, rel_dir.rpartition("/")[2], sum(c.values()), dict(c))
+            for (root_id, rel_dir), c in found.items()
+        ]
+        matches.sort(key=lambda m: (-m.files, m.rel_dir.casefold()))
+        return matches[:limit]
 
     def stats(self, source_id: int | None = None) -> InventoryStats:
         flt = FileFilter(source_id=source_id, presence=None)
