@@ -80,6 +80,12 @@ ACTION_TIPS: dict[str, str] = {
     "familles.prix": "Indique le prix de la famille choisie (ex. 49, 49,90 €, $120). Il est "
     "gardé d'une analyse à l'autre et compté une seule fois dans la valeur du stock.",
     "familles.retirer_prix": "Retire le prix de la famille choisie.",
+    "explorateur.rassembler": "Met les fichiers choisis (et/ou les dossiers choisis dans la "
+    "liste des dossiers) dans un nouveau dossier. Pour chaque fichier, vous décidez jusqu'où "
+    "remonter : le fichier seul, son dossier, ou un dossier au-dessus. Déplacer (annulable) "
+    "ou copier ; aperçu avant, jamais d'écrasement.",
+    "explorateur.annuler_rassemblement": "Remet à leur place les fichiers du dernier "
+    "rassemblement déplacé ; le dossier créé est retiré s'il est resté vide.",
     # Doublons
     "doublons.reference": "Garde le fichier choisi comme exemplaire de référence du groupe : "
     "c'est lui qui reste en place.",

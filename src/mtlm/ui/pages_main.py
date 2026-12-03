@@ -25,8 +25,10 @@ from PySide6.QtWidgets import (
 )
 
 from mtlm.app.deletion import DeletionService
+from mtlm.app.gather import GatherService, Level
 from mtlm.app.inventory import FOLDER_KINDS, FileFilter, InventoryService
 from mtlm.app.jobs import JobStore
+from mtlm.app.moves import MoveError, MoveService
 from mtlm.app.organize import OrganizeService, Preview
 from mtlm.app.pipeline import STEPS, run_steps
 from mtlm.app.presenters import (
@@ -1281,6 +1283,20 @@ class ExplorerPage(Page):
                 lambda: self.trash_selected(self.table, "explorateur"),
             ),
         )
+        # 2.5.0 : rassembler les fichiers (ou leurs dossiers entiers) dans un nouveau dossier.
+        self.button_row(
+            self.btn(
+                "rassembler",
+                tr("Rassembler dans un nouveau dossier…"),
+                self.gather,
+                role="primary",
+            ),
+            self.btn(
+                "annuler_rassemblement",
+                tr("Annuler le dernier rassemblement"),
+                self.undo_gather,
+            ),
+        )
         self._cursors: list[int] = [0]
 
     def _filter(self) -> FileFilter:
@@ -1330,6 +1346,190 @@ class ExplorerPage(Page):
             if matches
             else ""
         )
+
+    # ---- rassembler (2.5.0) -----------------------------------------------------------------
+    def _gather_service(self) -> GatherService:
+        ctx = self.app.ctx
+        return GatherService(ctx.conn, ctx.clock, ctx.journal, ctx.trash)
+
+    def _choose_units(self, gather: GatherService) -> list[Level] | None:
+        """Pour chaque fichier choisi : le fichier seul ou un de ses dossiers au-dessus.
+        Les dossiers choisis dans la liste des dossiers sont pris en entier."""
+        units: list[Level] = [
+            gather.folder_level(*self._folder_rows[index.row()])
+            for index in self.folders.selectionModel().selectedRows()
+            if index.row() < len(self._folder_rows)
+        ]
+        files = [int(v) for v in selected_values(self.table) if v.isdigit()]
+        same: int | None = None  # niveau appliqué aux fichiers suivants
+        for number, file_id in enumerate(files):
+            levels = gather.levels(file_id)
+            if same is not None:
+                units.append(levels[min(same, len(levels) - 1)])
+                continue
+            items = [
+                (
+                    str(depth),
+                    tr("Le fichier seul : {name}", name=level.name)
+                    if not level.is_folder
+                    else tr(
+                        "Tout le dossier « {name} » ({files} fichier(s), {size})",
+                        name=level.name,
+                        files=level.files,
+                        size=human_size(level.size),
+                    ),
+                )
+                for depth, level in enumerate(levels)
+            ]
+            left = len(files) - number - 1
+            if left:
+                items.append(
+                    (
+                        "same",
+                        tr("Faire pareil pour les {v} autre(s) fichier(s) choisi(s)", v=left),
+                    )
+                )
+            chosen = self.app.dialogs.choose_items(
+                self,
+                tr("Jusqu'où remonter ?"),
+                tr(
+                    "« {path} » : que prendre ? Cochez UN choix : le fichier seul, son "
+                    "dossier ou un dossier au-dessus.",
+                    path=levels[0].rel,
+                ),
+                items,
+            )
+            if chosen is None:
+                return None
+            depths = [int(c) for c in chosen if c.isdigit()]
+            if len(depths) != 1:
+                self.app.dialogs.info(
+                    self.win,
+                    tr("Rassembler"),
+                    tr("Cochez un seul choix (le fichier ou un dossier) : rien n'est fait."),
+                )
+                return None
+            units.append(levels[depths[0]])
+            if "same" in chosen:
+                same = depths[0]
+        return units
+
+    def gather(self) -> None:
+        gather = self._gather_service()
+        if not (self.folders.selectionModel().selectedRows() or selected_values(self.table)):
+            self.app.dialogs.info(
+                self.win,
+                tr("Rassembler"),
+                tr("Cliquez d'abord sur les fichiers (ou les dossiers) à rassembler."),
+            )
+            return
+        units = self._choose_units(gather)
+        if not units:
+            return
+        parent = self.app.dialogs.choose_directory(self, tr("Où créer le nouveau dossier ?"))
+        if parent is None:
+            return
+        name = self.app.dialogs.ask_text(
+            self.win,
+            tr("Nouveau dossier"),
+            tr("Nom du nouveau dossier :"),
+            self.text.text().strip(),
+        )
+        if not name:
+            return
+        mode = self.app.dialogs.choose_items(
+            self,
+            tr("Déplacer ou copier ?"),
+            tr("Cochez UN choix."),
+            [
+                (
+                    "move",
+                    tr(
+                        "Déplacer (rien n'est dupliqué ; annulable ; le dossier doit être dans "
+                        "une de vos bibliothèques)"
+                    ),
+                ),
+                ("copy", tr("Copier (les originaux restent en place ; copies vérifiées)")),
+            ],
+        )
+        if mode is None or len(mode) != 1:
+            if mode is not None:
+                self.app.dialogs.info(
+                    self.win, tr("Rassembler"), tr("Cochez un seul choix : rien n'est fait.")
+                )
+            return
+        try:
+            plan = gather.plan(units, str(parent), name, mode[0])
+        except MoveError as exc:
+            self.app.dialogs.info(self.win, tr("Rassembler"), str(exc))
+            return
+        if not plan.movable:
+            reasons = "\n".join(f"• {i.from_rel} : {i.problem}" for i in plan.refused[:10])
+            self.app.dialogs.info(
+                self.win, tr("Rassembler"), tr("Rien à rassembler :") + "\n" + reasons
+            )
+            return
+        lines = [
+            f"• {i.from_rel}  →  {i.target.decode('utf-8', 'replace')}" for i in plan.movable[:8]
+        ]
+        if len(plan.movable) > 8:
+            lines.append("…")
+        refused = (
+            tr("\n\n{v} fichier(s) laissé(s) en place :", v=len(plan.refused))
+            + "\n"
+            + "\n".join(f"• {i.from_rel} : {i.problem}" for i in plan.refused[:5])
+            if plan.refused
+            else ""
+        )
+        verb = tr("déplacé(s)") if plan.mode == "move" else tr("copié(s)")
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Rassembler"),
+            tr(
+                "{v} fichier(s) seront {verb} dans « {folder} » :\n{lines}{refused}\n\n"
+                "Rien n'est jamais écrasé. Continuer ?",
+                v=len(plan.movable),
+                verb=verb,
+                folder=plan.folder,
+                lines="\n".join(lines),
+                refused=refused,
+            ),
+        ):
+            self.app.status(tr("Rien n'a été rassemblé."))
+            return
+        trash = self.app.ctx.trash
+
+        def work(ctx: Any, control: Any, _report: Any) -> Any:
+            return GatherService(ctx.conn, ctx.clock, ctx.journal, trash).execute(plan, control)
+
+        def done(result: Any) -> None:
+            text = tr(
+                "{v} fichier(s) {verb} dans « {folder} ».",
+                v=result.done,
+                verb=verb,
+                folder=plan.folder,
+            )
+            if result.failed:
+                text += "\n" + tr("{v} échec(s) :", v=len(result.failed)) + "\n"
+                text += "\n".join(f"• {path} : {why}" for path, why in result.failed[:10])
+            self.app.dialogs.info(self.win, tr("Rassembler"), text)
+            self.search()
+
+        self.app.run_task(tr("Rassembler"), work, done)
+
+    def undo_gather(self) -> None:
+        ctx = self.app.ctx
+        moves = MoveService(ctx.conn, ctx.clock, ctx.journal, ctx.trash)
+        batch = moves.last_batch("gather")
+        if batch is None:
+            self.app.dialogs.info(self.win, tr("Rassembler"), tr("Aucun rassemblement à annuler."))
+            return
+        result = moves.undo(batch)
+        text = tr("{v} fichier(s) remis à leur place.", v=result.moved)
+        if result.failed:
+            text += "\n" + "\n".join(f"• {p} : {why}" for p, why in result.failed[:10])
+        self.app.dialogs.info(self.win, tr("Rassembler"), text)
+        self.search()
 
     def open_folder(self) -> None:
         rows = self.folders.selectionModel().selectedRows()

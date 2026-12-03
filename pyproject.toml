@@ -1,6 +1,6 @@
 [project]
 name = "mtlm"
-version = "2.4.0"
+version = "2.5.0"
 description = "MT4 MT5 Library Manager PRO — gestion et analyse sécurisée de bibliothèques MetaTrader (macOS)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -82,6 +82,7 @@ ignore = [
 "src/mtlm/fs/**" = ["PTH"]
 "src/mtlm/transfer/**" = ["PTH"]
 "src/mtlm/app/moves.py" = ["PTH"]
-"src/mtlm/app/folder_dups.py" = ["PTH"]  # déplacements : chemins en octets
+"src/mtlm/app/folder_dups.py" = ["PTH"]
+"src/mtlm/app/gather.py" = ["PTH"]  # déplacements : chemins en octets
 "tools/**" = ["S603"]
 "src/mtlm/ui/**" = ["N802"]  # surcharges de l'API Qt (sizeHint, closeEvent…)  # outils de développement : lancent le Python du projet

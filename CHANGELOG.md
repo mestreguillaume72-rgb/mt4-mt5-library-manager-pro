@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.5.0] — Explorer : rassembler dans un nouveau dossier
+
+### Nouveau
+- **« Rassembler dans un nouveau dossier… »** (Explorer) : les fichiers choisis (et les
+  dossiers choisis dans la liste des dossiers) vont dans un nouveau dossier. Pour chaque
+  fichier, vous décidez **jusqu'où remonter** : le fichier seul (« Gold Scalper.ex4 »), tout
+  son dossier (« Gold Scalper », avec le nombre de fichiers et la taille), ou le dossier
+  au-dessus (« Robot nouveau »)… « Faire pareil pour les autres fichiers » évite de répondre
+  pour chacun. L'organisation intérieure des dossiers pris en entier est gardée.
+- **Déplacer** (rien n'est dupliqué) ou **Copier** (originaux intacts, copies vérifiées).
+  Aperçu avant, jamais d'écrasement, fichier modifié depuis l'analyse refusé. Le déplacement
+  garde vos analyses et liens (même fichier dans l'index) et les dossiers d'origine vidés
+  sont retirés.
+- **« Annuler le dernier rassemblement »** remet tout à sa place.
+
 ## [2.4.0] — Prix des robots et valeur de votre stock
 
 ### Nouveau

@@ -371,11 +371,14 @@ class MoveService:
             )
         ]
 
-    def last_batch(self) -> int | None:
+    def last_batch(self, kind: str = "sets") -> int | None:
+        """Dernier lot encore annulable : rangement de SET (« sets ») ou rassemblement fait
+        depuis Explorer (« gather »)."""
         row = self._conn.execute(
-            "SELECT id FROM move_batch WHERE undone_at IS NULL"
+            "SELECT id FROM move_batch WHERE undone_at IS NULL AND kind = ?"
             " AND EXISTS (SELECT 1 FROM move_entry e WHERE e.batch_id = move_batch.id"
-            " AND e.state = 'moved') ORDER BY id DESC LIMIT 1"
+            " AND e.state = 'moved') ORDER BY id DESC LIMIT 1",
+            (kind,),
         ).fetchone()
         return int(row[0]) if row else None
 
@@ -414,7 +417,9 @@ class MoveService:
             result.moved += 1
         created = batch[0]
         if created is not None and not result.failed:
-            remove_empty_folder(bytes(created))  # seulement s'il est resté vide
+            # seulement les dossiers restés vides (sous-dossiers d'abord)
+            for current, _dirs, _names in os.walk(bytes(created), topdown=False):
+                remove_empty_folder(current)
         if not result.failed:
             with transaction(self._conn):
                 self._conn.execute(
