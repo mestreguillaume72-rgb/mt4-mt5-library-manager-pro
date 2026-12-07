@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 from mtlm.app.folder_dups import is_junk
 from mtlm.app.moves import MoveError, MoveService, _join, _Record
+from mtlm.app.prefix import bounds, under
 from mtlm.audit.journal import ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock, iso_utc
 from mtlm.core.control import TaskControl
@@ -119,8 +120,8 @@ class GatherService:
         prefix = folder + "/"
         row = self._conn.execute(
             "SELECT count(*), coalesce(sum(size), 0) FROM file_record WHERE root_id = ?"
-            " AND presence = 'present' AND substr(rel_path, 1, ?) = ?",
-            (root_id, len(prefix), prefix),
+            f" AND {under()} AND presence = 'present'",
+            (root_id, *bounds(prefix)),
         ).fetchone()
         return int(row[0]), int(row[1])
 
@@ -153,8 +154,8 @@ class GatherService:
             str(r[0])[start:]
             for r in self._conn.execute(
                 "SELECT rel_path FROM file_record WHERE root_id = ? AND presence = 'present'"
-                " AND substr(rel_path, 1, ?) = ? ORDER BY rel_path LIMIT ?",
-                (level.root_id, len(prefix), prefix, limit),
+                f" AND {under()} ORDER BY rel_path LIMIT ?",
+                (level.root_id, *bounds(prefix), limit),
             )
         ]
 
@@ -234,8 +235,8 @@ class GatherService:
             int(r[0])
             for r in self._conn.execute(
                 "SELECT id FROM file_record WHERE root_id = ? AND presence = 'present'"
-                " AND substr(rel_path, 1, ?) = ? ORDER BY rel_path",
-                (unit.root_id, len(prefix), prefix),
+                f" AND {under()} ORDER BY rel_path",
+                (unit.root_id, *bounds(prefix)),
             )
         ]
 

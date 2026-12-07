@@ -12,6 +12,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 
+from mtlm.app.sql import IDS, id_list
 from mtlm.audit.journal import ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock, iso_utc
 from mtlm.fs.reader import ReadOnlyFile
@@ -273,7 +274,6 @@ class CompanionService:
         """Dépendances où l'un des fichiers donnés est l'utilisateur ou l'outil utilisé."""
         if not file_ids:
             return []
-        marks = ",".join("?" * len(file_ids))
         return [
             DependencyRow(int(r[0]), r[1], int(r[2]), r[3], r[4], r[5])
             for r in self._conn.execute(
@@ -282,9 +282,9 @@ class CompanionService:
                 " JOIN file_record u ON u.id = d.user_file_id"
                 " JOIN file_record t ON t.id = d.used_file_id"
                 " WHERE u.presence = 'present' AND t.presence = 'present'"
-                f" AND (d.user_file_id IN ({marks}) OR d.used_file_id IN ({marks}))"
+                f" AND (d.user_file_id IN {IDS} OR d.used_file_id IN {IDS})"
                 " ORDER BY u.rel_path, t.rel_path",
-                (*file_ids, *file_ids),
+                (id_list(file_ids), id_list(file_ids)),
             )
         ]
 
@@ -293,21 +293,20 @@ class CompanionService:
         include importés, bibliothèque, modèle…), pour prévenir avant une suppression."""
         if not file_ids:
             return {}
-        marks = ",".join("?" * len(file_ids))
         needed: dict[int, list[str]] = defaultdict(list)
         for used, user in self._conn.execute(
             "SELECT d.used_file_id, u.rel_path FROM tool_dependency d"
             " JOIN file_record u ON u.id = d.user_file_id"
-            f" WHERE u.presence = 'present' AND d.used_file_id IN ({marks})",
-            tuple(file_ids),
+            f" WHERE u.presence = 'present' AND d.used_file_id IN {IDS}",
+            (id_list(file_ids),),
         ):
             needed[int(used)].append(str(user))
         for companion, tool in self._conn.execute(
             "SELECT l.companion_file_id, t.rel_path FROM companion_link l"
             " JOIN file_record t ON t.id = l.tool_file_id"
             " WHERE t.presence = 'present' AND l.confidence = 'certain'"
-            f" AND l.kind IN ('dll', 'include') AND l.companion_file_id IN ({marks})",
-            tuple(file_ids),
+            f" AND l.kind IN ('dll', 'include') AND l.companion_file_id IN {IDS}",
+            (id_list(file_ids),),
         ):
             needed[int(companion)].append(str(tool))
         return {k: sorted(set(v)) for k, v in needed.items()}
@@ -331,7 +330,7 @@ class CompanionService:
         """Fichiers liés aux outils donnés (par exemple tous les membres d'une famille)."""
         if not tool_ids:
             return []
-        return self._rows(f"l.tool_file_id IN ({','.join('?' * len(tool_ids))})", tuple(tool_ids))
+        return self._rows(f"l.tool_file_id IN {IDS}", (id_list(tool_ids),))
 
     def all(self, placement: str | None = None, limit: int = 5000) -> list[CompanionRow]:
         rows = (

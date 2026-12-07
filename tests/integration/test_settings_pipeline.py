@@ -75,3 +75,13 @@ def test_cli_analyser_et_parametres(
     assert "défaut" in run(["parametres", "--reinitialiser", "similarite.seuil"])[1]
     code, out = run(["analyser", "--etapes", "doublons"])
     assert code == EXIT_OK and out.startswith("Doublons")
+
+
+def test_parametre_inconnu_message_clair_sans_plantage(tmp_path: Path) -> None:
+    """2.6.1 : « parametres --reinitialiser » d'une clé inconnue plantait (KeyError)."""
+    environ = {"MTLM_HOME": str(tmp_path / "home")}
+    for args in (["--reinitialiser", "langue"], ["--definir", "langue", "en"]):
+        err = io.StringIO()
+        code = main(["parametres", *args], environ=environ, out=io.StringIO(), err=err)
+        assert code == EXIT_ERROR
+        assert "Paramètre inconnu : langue" in err.getvalue()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,11 +25,12 @@ from PySide6.QtWidgets import (
 
 from mtlm import APP_NAME, ENGINE_VERSION, __version__
 from mtlm.app.deletion import DeletionService
-from mtlm.app.organize import MqSourceRow, OrganizeService, Preview
+from mtlm.app.organize import IsolationCandidate, MqSourceRow, OrganizeService, Preview
 from mtlm.app.presenters import human_size
 from mtlm.app.quarantine import QuarantineService, Simulation
 from mtlm.app.reports import KINDS, ReportService
 from mtlm.app.settings import SPECS, SettingsService
+from mtlm.app.sql import IDS, id_list
 from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import LANGUAGES, N_, set_language, tr
 from mtlm.core.i18n import language as current_language
@@ -297,7 +299,9 @@ class QuarantinePage(Page):
 
     def simulate(self) -> None:
         if self.destination is None:
-            self.app.dialogs.info(self.win, "Quarantaine", tr("Choisissez d'abord la destination."))
+            self.app.dialogs.info(
+                self.win, tr("Quarantaine"), tr("Choisissez d'abord la destination.")
+            )
             return
         self.simulation = sim = self._service().simulate(self.destination)
         self.summary.setPlainText(
@@ -317,7 +321,7 @@ class QuarantinePage(Page):
     def execute(self) -> None:
         sim = self.simulation
         if sim is None:
-            self.app.dialogs.info(self.win, "Quarantaine", tr("Lancez d'abord une simulation."))
+            self.app.dialogs.info(self.win, tr("Quarantaine"), tr("Lancez d'abord une simulation."))
             return
         if not self.app.dialogs.confirm(
             self,
@@ -355,7 +359,7 @@ class QuarantinePage(Page):
             )
             self.refresh()
 
-        self.app.run_task("Quarantaine", work, done)
+        self.app.run_task(tr("Quarantaine"), work, done)
 
     def restore(self, recopy: bool) -> None:
         batch = self._batch()
@@ -725,16 +729,36 @@ class SourcesMqPage(Page):
         self._propose(None)
 
     def _propose(self, chosen: list[int] | None) -> None:
-        service = self._service()
-        ids = chosen if chosen is not None else [r.file_id for r in service.mq_sources()]
+        """Prépare la proposition en arrière-plan (2.6.1 : très grande bibliothèque, la
+        fenêtre reste utilisable), puis pose les questions."""
+        ctx = self.app.ctx
+
+        def compute(conn: Any) -> _Isolation:
+            service = OrganizeService(conn, ctx.clock, ctx.journal, ctx.paths)
+            ids = chosen if chosen is not None else service.mq_source_ids()
+            if not ids:
+                return _Isolation(ids, {}, [], {})
+            layout = service.source_layout(ids)
+            candidates = service.isolation_candidates(ids, layout)
+            names = {
+                int(file_id): str(name)
+                for file_id, name in conn.execute(
+                    f"SELECT id, name FROM file_record WHERE id IN {IDS}",
+                    (id_list({c.source_id for c in candidates}),),
+                )
+            }
+            return _Isolation(ids, layout, candidates, names)
+
+        self.app.status(tr("Préparation de l'isolement…"))
+        self.app.load("isoler_mq", compute, lambda found: self._ask(chosen, found))
+
+    def _ask(self, chosen: list[int] | None, found: _Isolation) -> None:
+        ids, layout, candidates, names = found.ids, found.layout, found.candidates, found.names
         if not ids:
             self.app.dialogs.info(self.win, tr("Isoler les MQ4/MQ5"), tr("Aucune source MQ4/MQ5."))
             return
-        layout = service.source_layout(ids)
         folders = sum(1 for mode, _d in layout.values() if mode == "dossier")
-        names = {r.file_id: r.rel_path.rpartition("/")[2] for r in service.mq_sources()}
         extras: dict[int, int] = {}
-        candidates = service.isolation_candidates(ids)
         if candidates:
             picked = self.app.dialogs.choose_items(
                 self,
@@ -775,8 +799,20 @@ class SourcesMqPage(Page):
                 v=len(ids) - folders,
                 v2=len(extras),
             ),
-            lambda svc, destination: svc.preview_sources(destination, ids, extras),
+            lambda svc, destination: svc.preview_sources(
+                destination, ids if chosen is not None else None, extras, layout
+            ),
         )
+
+
+@dataclass
+class _Isolation:
+    """Proposition « Isoler les MQ4/MQ5 » préparée en arrière-plan."""
+
+    ids: list[int]
+    layout: dict[int, tuple[str, str]]
+    candidates: list[IsolationCandidate]
+    names: dict[int, str]
 
 
 class ReportsPage(Page):

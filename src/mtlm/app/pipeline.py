@@ -24,7 +24,7 @@ from mtlm.app.sets import AssociationService, SetService
 from mtlm.app.settings import SettingsService
 from mtlm.app.sources import SourceService
 from mtlm.core.control import Cancelled, TaskControl
-from mtlm.core.i18n import tr
+from mtlm.core.i18n import list_sep, tr, tr_text
 from mtlm.store.database import analysis_writes
 
 Report = Callable[[str], None]
@@ -63,7 +63,7 @@ def _scan(ctx: AppContext, control: TaskControl, report: Report) -> str:
         )
         if summary.state == "cancelled":
             raise Cancelled
-    return " ; ".join(parts)
+    return list_sep().join(parts)
 
 
 def _hash(ctx: AppContext, control: TaskControl, report: Report) -> str:
@@ -85,8 +85,8 @@ def _hash(ctx: AppContext, control: TaskControl, report: Report) -> str:
         mib_per_second=summary.mib_per_second,
     )
     if summary.skipped_unrelated:
-        text += tr(
-            " ; {skipped_unrelated} fichier(s) sans rapport avec MetaTrader seulement listé(s)",
+        text += list_sep() + tr(
+            "{skipped_unrelated} fichier(s) sans rapport avec MetaTrader seulement listé(s)",
             skipped_unrelated=summary.skipped_unrelated,
         )
     if summary.errors:
@@ -180,8 +180,8 @@ def _formats(ctx: AppContext, control: TaskControl, report: Report) -> str:
         if eligible:
             report(tr("Décompression de {v} archive(s)…", v=len(eligible)))
             done = archives.extract(eligible, ctx.trash, trash_archive=True)
-            text += tr(
-                " ; {extracted} archive(s) décompressée(s) ({files} fichier(s)), "
+            text += list_sep() + tr(
+                "{extracted} archive(s) décompressée(s) ({files} fichier(s)), "
                 "{trashed} mise(s) à la Corbeille, {v} laissée(s) intacte(s)",
                 extracted=done.extracted,
                 files=done.files,
@@ -189,7 +189,7 @@ def _formats(ctx: AppContext, control: TaskControl, report: Report) -> str:
                 v=len(done.refused),
             )
             if done.refused:
-                text += " (" + " ; ".join(why for _a, why in done.refused[:3]) + ")"
+                text += " (" + list_sep().join(tr_text(why) for _a, why in done.refused[:3]) + ")"
             if done.extracted:
                 # Les fichiers extraits rejoignent l'analyse : inventaire, empreintes, formats.
                 _scan(ctx, control, report)

@@ -35,6 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from mtlm.app.companions import CompanionService
+from mtlm.app.prefix import bounds, under
+from mtlm.app.sql import IDS, id_list
 from mtlm.audit.journal import ACTOR_SYSTEM, ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock, iso_utc
 from mtlm.core.control import TaskControl
@@ -854,9 +856,9 @@ class OrganizeService:
             return None
         prefix = directory + "/"
         inside = self._conn.execute(
-            "SELECT count(*) FROM file_record WHERE root_id = ? AND presence = 'present'"
-            " AND substr(rel_path, 1, ?) = ?",
-            (root_id, len(prefix), prefix),
+            "SELECT count(*) FROM (SELECT 1 FROM file_record WHERE root_id = ?"
+            f" AND {under()} AND presence = 'present' LIMIT ?)",
+            (root_id, *bounds(prefix), MAX_FOLDER_FILES + 1),
         ).fetchone()[0]
         if int(inside) > MAX_FOLDER_FILES:
             return None
@@ -867,12 +869,23 @@ class OrganizeService:
         tools = {
             logical_key(str(n))
             for (n,) in self._conn.execute(
-                "SELECT name FROM file_record WHERE root_id = ? AND presence = 'present'"
-                " AND substr(rel_path, 1, ?) = ? AND ext IN ('mq4', 'mq5', 'ex4', 'ex5')",
-                (root_id, len(prefix), prefix),
+                f"SELECT name FROM file_record WHERE root_id = ? AND {under()}"
+                " AND presence = 'present' AND ext IN ('mq4', 'mq5', 'ex4', 'ex5')",
+                (root_id, *bounds(prefix)),
             )
         }
         return (root_id, directory) if tools == {key} else None
+
+    def mq_source_ids(self) -> list[int]:
+        """**Toutes** les sources MQ4/MQ5 présentes (hors quarantaine), sans la limite
+        d'affichage de :meth:`mq_sources` : « Isoler toutes les sources » (2.6.1)."""
+        return [
+            int(r[0])
+            for r in self._conn.execute(
+                "SELECT id FROM file_record WHERE ext IN ('mq4', 'mq5') AND presence = 'present'"
+                " AND in_quarantine = 0 ORDER BY rel_path"
+            )
+        ]
 
     def source_layout(self, source_ids: list[int]) -> dict[int, tuple[str, str]]:
         """Pour chaque source : (« dossier », chemin du dossier propre à l'outil) si elle a
@@ -890,25 +903,30 @@ class OrganizeService:
             for (f,) in self._conn.execute(
                 "SELECT f.id FROM file_record f LEFT JOIN duplicate_member dm"
                 " ON dm.file_id = f.id WHERE f.root_id = ? AND f.presence = 'present'"
-                " AND f.file_type = 'file' AND substr(f.rel_path, 1, ?) = ?"
+                f" AND f.file_type = 'file' AND {under('f.rel_path')}"
                 " ORDER BY coalesce(dm.is_reference, 0) DESC, f.rel_path",
-                (root_id, len(prefix), prefix),
+                (root_id, *bounds(prefix)),
             )
         ]
 
-    def isolation_candidates(self, source_ids: list[int]) -> list[IsolationCandidate]:
+    def isolation_candidates(
+        self,
+        source_ids: list[int],
+        layout: dict[int, tuple[str, str]] | None = None,
+    ) -> list[IsolationCandidate]:
         """Fichiers qui peuvent aller avec chaque source (SET associés, fichiers liés,
         indicateurs utilisés, bibliothèques) et qui ne sont pas déjà dans son dossier : ils
-        ne sont ajoutés que si l'utilisateur valide le lien."""
-        layout = self.source_layout(source_ids)
+        ne sont ajoutés que si l'utilisateur valide le lien. ``layout`` : celui de
+        :meth:`source_layout`, s'il est déjà calculé."""
+        if layout is None:
+            layout = self.source_layout(source_ids)
         inside_of: dict[int, str] = {}
         paths = (
             {
                 int(f): (int(root), str(rel))
                 for f, root, rel in self._conn.execute(
-                    "SELECT id, root_id, rel_path FROM file_record"
-                    f" WHERE id IN ({','.join('?' * len(source_ids))})",
-                    source_ids,
+                    f"SELECT id, root_id, rel_path FROM file_record WHERE id IN {IDS}",
+                    (id_list(source_ids),),
                 )
             }
             if source_ids
@@ -933,14 +951,13 @@ class OrganizeService:
                 return  # déjà copié avec le dossier du robot
             found[file_id] = IsolationCandidate(source_id, file_id, str(row[1]), reason)
 
-        marks = ",".join("?" * len(source_ids))
         for set_id, robot_id, decision in (
             self._conn.execute(
                 "SELECT set_file_id, robot_file_id, user_decision FROM association"
-                f" WHERE robot_file_id IN ({marks}) AND (user_decision = 'accepted'"
+                f" WHERE robot_file_id IN {IDS} AND (user_decision = 'accepted'"
                 " OR (level = 'forte' AND user_decision = 'none'))"
                 " ORDER BY user_decision = 'accepted' DESC, score DESC",
-                source_ids,
+                (id_list(source_ids),),
             )
             if source_ids
             else []
@@ -968,6 +985,7 @@ class OrganizeService:
         destination: Path,
         file_ids: list[int] | None = None,
         extras: dict[int, int] | None = None,
+        layout: dict[int, tuple[str, str]] | None = None,
     ) -> Preview:
         """Proposition : isoler les sources MQ4/MQ5 (toutes, ou ``file_ids`` choisies).
 
@@ -995,7 +1013,8 @@ class OrganizeService:
             if chosen is None or int(r[0]) in chosen
         ]
         sources = self._files(source_ids)
-        layout = self.source_layout(list(sources))
+        if layout is None or not set(sources) <= set(layout):
+            layout = self.source_layout(list(sources))
         folder_of: dict[int, str] = {}
         selection: list[tuple[tuple[Any, ...], str]] = []
         copied_folders: dict[tuple[int, str], str] = {}
@@ -1077,7 +1096,9 @@ class OrganizeService:
         destination, expected, status = plan
         if status in ("completed", "cancelled"):
             raise OrganizeError(
-                tr("Le plan {plan_id} est déjà {status}", plan_id=plan_id, status=status)
+                tr("Le plan {plan_id} a déjà été exécuté", plan_id=plan_id)
+                if status == "completed"
+                else tr("Le plan {plan_id} a été annulé", plan_id=plan_id)
             )
         if token != expected:
             self._journal.append(
@@ -1162,7 +1183,7 @@ class OrganizeService:
         final = (
             "completed"
             if stopped is None
-            else ("cancelled" if stopped == "annulé par l'utilisateur" else "failed")
+            else ("cancelled" if stopped == tr("annulé par l'utilisateur") else "failed")
         )
         with transaction(self._conn):
             self._conn.execute("UPDATE organize_plan SET status = ? WHERE id = ?", (final, plan_id))

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 
 from mtlm.app.deletion import DeletionService
 from mtlm.app.duplicates import looks_like_copy
+from mtlm.app.prefix import bounds, under
 from mtlm.audit.journal import ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
@@ -222,8 +223,8 @@ class FolderDuplicateService:
             (int(r[0]), str(r[1])[len(prefix) :], int(r[2] or 0))
             for r in self._conn.execute(
                 "SELECT id, rel_path, size FROM file_record WHERE root_id = ?"
-                " AND presence = 'present' AND substr(rel_path, 1, ?) = ?",
-                (copy.root_id, len(prefix), prefix),
+                f" AND {under()} AND presence = 'present'",
+                (copy.root_id, *bounds(prefix)),
             )
         ]
 
@@ -238,21 +239,19 @@ class FolderDuplicateService:
                 "SELECT u.rel_path FROM tool_dependency d JOIN file_record u"
                 " ON u.id = d.user_file_id WHERE u.presence = 'present'"
                 f" AND d.used_file_id IN ({marks})"
-                " AND NOT (u.root_id = ? AND substr(u.rel_path, 1, ?) = ?)"
+                f" AND NOT (u.root_id = ? AND {under('u.rel_path')})"
                 " UNION SELECT t.rel_path FROM companion_link l JOIN file_record t"
                 " ON t.id = l.tool_file_id WHERE t.presence = 'present'"
                 " AND l.confidence = 'certain' AND l.kind IN ('dll', 'include')"
                 f" AND l.companion_file_id IN ({marks})"
-                " AND NOT (t.root_id = ? AND substr(t.rel_path, 1, ?) = ?)",
+                f" AND NOT (t.root_id = ? AND {under('t.rel_path')})",
                 (
                     *chunk,
                     copy.root_id,
-                    len(prefix),
-                    prefix,
+                    *bounds(prefix),
                     *chunk,
                     copy.root_id,
-                    len(prefix),
-                    prefix,
+                    *bounds(prefix),
                 ),
             ):
                 users.add(str(user))

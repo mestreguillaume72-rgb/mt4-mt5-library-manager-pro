@@ -475,3 +475,30 @@ def test_reference_modifiee_ou_absente_arrete_tout(tmp_path: Path, ctx: AppConte
     (lib / reference).unlink()
     with pytest.raises(QuarantineError, match="référence conservée"):
         service.execute(sim.batch_id, sim.token)
+
+
+@pytest.mark.parametrize("language", ["fr", "en", "es"])
+def test_annulation_enregistree_comme_annulee_dans_toutes_les_langues(
+    tmp_path: Path, ctx: AppContext, language: str
+) -> None:
+    """2.6.0 : en anglais ou en espagnol, une annulation était enregistrée « échouée »."""
+    from mtlm.core.control import TaskControl
+    from mtlm.core.i18n import set_language
+
+    lib, qdir, dest = tmp_path / "lib", mkd(tmp_path / "q"), mkd(tmp_path / "o")
+    build(lib)
+    analyse(ctx, lib)
+    stop = TaskControl()
+    stop.cancel()
+    try:
+        set_language(language)
+        quarantine = QuarantineService(ctx.conn, ctx.clock, ctx.journal, ctx.paths)
+        sim = quarantine.simulate(qdir)
+        assert quarantine.execute(sim.batch_id, sim.token, control=stop).status == "cancelled"
+        with pytest.raises(QuarantineError):
+            quarantine.execute(sim.batch_id, sim.token)  # lot annulé : message lisible
+        organize = OrganizeService(ctx.conn, ctx.clock, ctx.journal, ctx.paths)
+        preview = organize.preview(dest)
+        assert organize.execute(preview.plan_id, preview.token, control=stop).status == "cancelled"
+    finally:
+        set_language("fr")

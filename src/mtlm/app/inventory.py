@@ -12,6 +12,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 
+from mtlm.app.prefix import bounds, under
 from mtlm.formats.signatures import EXPECTED, LABELS
 
 
@@ -161,9 +162,11 @@ class InventoryService:
             params.append(flt.platform)
         if flt.folder is not None:
             root_id, rel_dir = flt.folder
-            prefix = f"{rel_dir}/" if rel_dir else ""
-            clauses.append("f.root_id = ? AND substr(f.rel_path, 1, ?) = ?")
-            params += [root_id, len(prefix), prefix]
+            clauses.append("f.root_id = ?")
+            params.append(root_id)
+            if rel_dir:
+                clauses.append(under("f.rel_path"))
+                params += bounds(f"{rel_dir}/")
         if flt.text:
             query = _fts_query(flt.text, "name" if flt.names_only else None)
             if query:

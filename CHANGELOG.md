@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.6.1] — Contrôle complet de chaque bouton : corrections
+
+Un « robot testeur » a ouvert chaque écran et appuyé sur **chacun des 136 boutons**, dans
+les trois langues, en répondant « Non » puis « Oui » à chaque question, sur des
+bibliothèques fictives de 3 000, 20 000 et 100 000 fichiers ; toutes les commandes de
+`mtlm` ont aussi été lancées. Aucun plantage ; en répondant « Non », aucun fichier original
+n'est modifié. Corrigé :
+
+### Corrigé
+- **« Isoler toutes les sources MQ4/MQ5 » très lent** sur une grande bibliothèque : pour
+  chaque source, toute la liste des fichiers était relue (60 s pour 20 000 fichiers,
+  bien plus pour 1 000 000). Un index sur les chemins rend la recherche « fichiers de ce
+  dossier » immédiate (0,3 s pour 20 000 fichiers) ; même gain pour « Rassembler dans un
+  nouveau dossier », les dossiers en double et le filtre par dossier de l'Explorateur.
+  Résultats vérifiés identiques. La base est mise à jour une fois au premier lancement.
+- **« Isoler toutes les sources » échouait au-delà d'environ 16 000 sources MQ4/MQ5**
+  (« too many SQL variables ») : les listes de fichiers passent désormais sans limite de
+  taille. Et au-delà de 20 000 sources, seules les 20 000 affichées étaient isolées :
+  « toutes » prend maintenant vraiment toutes les sources. La préparation se fait en
+  arrière-plan : la fenêtre reste utilisable (au plus 1,5 s d'attente sur 100 000
+  fichiers, au moment d'enregistrer le plan).
+- **Annulation enregistrée comme « échec »** en anglais et en espagnol (quarantaine et
+  organisation) : elle est bien « annulée ».
+- Message « Le lot 2 est déjà completed » : remplacé par « Le lot 2 a déjà été exécuté »
+  (ou « a été annulé »), traduit ; titre « Quarantaine » traduit.
+- En anglais et en espagnol, le journal de l'analyse gardait le « ; » à la française.
+- `mtlm parametres --reinitialiser` d'un paramètre inconnu plantait : message clair.
+
 ## [2.6.0] — Très grande bibliothèque : écran fluide, tout traduit
 
 ### Corrigé

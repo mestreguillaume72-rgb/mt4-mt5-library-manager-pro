@@ -14,6 +14,7 @@ from typing import Any
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit
 
 from mtlm.app.families import FamilyRow, FamilyService
+from mtlm.app.sql import IDS, id_list
 from mtlm.core.i18n import tr
 from mtlm.ui.base import fill_table, make_table, selected_values
 from mtlm.ui.pages_main import Page
@@ -224,13 +225,12 @@ class IsolatedToolsPage(Page):
                 tr("Cliquez d'abord sur les {plural} à supprimer.", plural=self.plural),
             )
             return
-        marks = ",".join("?" * len(chosen))
         files = [
             int(r[0])
             for r in self.conn.execute(
                 "SELECT fm.file_id FROM family_member fm JOIN file_record f ON f.id = fm.file_id"
-                f" WHERE fm.family_id IN ({marks}) AND f.presence = 'present' ORDER BY f.rel_path",
-                chosen,
+                f" WHERE fm.family_id IN {IDS} AND f.presence = 'present' ORDER BY f.rel_path",
+                (id_list(chosen),),
             )
         ]
         names = [

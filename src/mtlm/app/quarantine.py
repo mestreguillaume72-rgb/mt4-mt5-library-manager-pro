@@ -274,7 +274,9 @@ class QuarantineService:
         destination, expected, status, batch_uuid = batch
         if status in ("completed", "cancelled"):
             raise QuarantineError(
-                tr("Le lot {batch_id} est déjà {status}", batch_id=batch_id, status=status)
+                tr("Le lot {batch_id} a déjà été exécuté", batch_id=batch_id)
+                if status == "completed"
+                else tr("Le lot {batch_id} a été annulé", batch_id=batch_id)
             )
         if token != expected:
             self._journal.append(
@@ -402,7 +404,7 @@ class QuarantineService:
         final = (
             "completed"
             if stopped is None
-            else ("cancelled" if stopped == "annulé par l'utilisateur" else "failed")
+            else ("cancelled" if stopped == tr("annulé par l'utilisateur") else "failed")
         )
         with transaction(self._conn):
             self._conn.execute(

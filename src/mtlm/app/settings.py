@@ -210,7 +210,10 @@ class SettingsService:
         return stored
 
     def reset(self, key: str) -> float:
-        return self.set(key, SPECS[key].default)
+        spec = SPECS.get(key)
+        if spec is None:
+            raise SettingsError(tr("Paramètre inconnu : {key}", key=key))
+        return self.set(key, spec.default)
 
     def archive_limits(self) -> ArchiveLimits:
         return ArchiveLimits(

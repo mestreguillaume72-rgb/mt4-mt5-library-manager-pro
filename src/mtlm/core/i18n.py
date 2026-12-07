@@ -45,6 +45,11 @@ def language() -> str:
     return _current
 
 
+def list_sep() -> str:
+    """Séparateur d'une énumération : « ; » précédé d'une espace en français seulement."""
+    return " ; " if _current == DEFAULT else "; "
+
+
 def tr(text: str, /, **values: object) -> str:
     """Texte dans la langue choisie, avec ses valeurs insérées."""
     translated = catalog(_current).get(text, text) if _current != DEFAULT else text

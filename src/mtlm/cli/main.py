@@ -40,13 +40,14 @@ from mtlm.app.recognize import RecognitionService
 from mtlm.app.reports import KINDS, ReportService
 from mtlm.app.scan import ScanService, ScanSummary
 from mtlm.app.sets import LEVEL_LABELS, AssociationService, SetService
-from mtlm.app.settings import SPECS, SettingsService
+from mtlm.app.settings import SPECS, SettingsError, SettingsService
 from mtlm.app.sources import SourceService
 from mtlm.audit.journal import ACTOR_USER
 from mtlm.audit.logs import setup_logging, shutdown_logging
 from mtlm.core.clock import Clock, SystemClock
 from mtlm.core.control import TaskControl
 from mtlm.core.errors import MtlmError
+from mtlm.core.i18n import tr
 from mtlm.core.paths import AppPaths, default_paths
 from mtlm.store.backup import BACKUP_SUFFIX, restore_database
 from mtlm.store.database import integrity_ok
@@ -918,6 +919,8 @@ def _settings(args: argparse.Namespace, ctx: AppContext, out: TextIO, err: TextI
     service = SettingsService(ctx.conn, ctx.journal)
     if args.definir:
         key, raw = args.definir
+        if key not in SPECS:  # clé inconnue : signalée avant la valeur
+            raise SettingsError(tr("Paramètre inconnu : {key}", key=key))
         try:
             value = float(raw.replace(",", "."))
         except ValueError:

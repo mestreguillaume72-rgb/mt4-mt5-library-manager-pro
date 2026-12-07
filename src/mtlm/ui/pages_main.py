@@ -42,7 +42,7 @@ from mtlm.app.prices import PriceService
 from mtlm.app.scan import ScanService
 from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
-from mtlm.core.i18n import N_, tr, tr_text
+from mtlm.core.i18n import N_, list_sep, tr, tr_text
 from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
 from mtlm.ui.fx import CountLabel, EnergyBar, NeonLine
 from mtlm.ui.theme import glow
@@ -732,7 +732,9 @@ class DashboardPage(Page):
             )
         protected = int(values.get("protected", 0))
         if protected:
-            text += tr(" ; 🔒 <b>{v}</b> archive(s) protégée(s) par mot de passe", v=fmt(protected))
+            text += list_sep() + tr(
+                "🔒 <b>{v}</b> archive(s) protégée(s) par mot de passe", v=fmt(protected)
+            )
         return text
 
     @staticmethod
