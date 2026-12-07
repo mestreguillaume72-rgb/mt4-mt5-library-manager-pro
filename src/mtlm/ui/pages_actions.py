@@ -30,7 +30,7 @@ from mtlm.app.quarantine import QuarantineService, Simulation
 from mtlm.app.reports import KINDS, ReportService
 from mtlm.app.settings import SPECS, SettingsService
 from mtlm.core.errors import MtlmError
-from mtlm.core.i18n import LANGUAGES, set_language, tr
+from mtlm.core.i18n import LANGUAGES, N_, set_language, tr
 from mtlm.core.i18n import language as current_language
 from mtlm.ui.base import fill_table, make_table, selected_value, selected_values
 from mtlm.ui.fx import animations_enabled, set_animations
@@ -618,7 +618,7 @@ class SourcesMqPage(Page):
                 tr("C'est un…"),
                 tr("Reconnu par"),
                 tr("Plateforme"),
-                "SET liés",
+                tr("SET liés"),
                 tr("Fichiers liés"),
                 tr("Utilise"),
             ],
@@ -632,7 +632,7 @@ class SourcesMqPage(Page):
             self.btn(
                 "corbeille",
                 tr("Mettre les sources choisies à la Corbeille"),
-                lambda: self.trash_selected(self.sources, "sources", "source(s)"),
+                lambda: self.trash_selected(self.sources, "sources", N_("source(s)")),
             ),
         )
         self.button_row(
@@ -659,13 +659,20 @@ class SourcesMqPage(Page):
             for t, box in (("ea", self.show_robots), ("indicator", self.show_indicators))
             if box.isChecked()
         ]
-        rows = self._service().mq_sources(
-            text=self.search.text().strip() or None,
-            ext=self.platform.currentData(),
-            tool_types=chosen,
-            others=self.show_others.isChecked(),
-        )
+        text = self.search.text().strip() or None
+        ext = self.platform.currentData()
+        others = self.show_others.isChecked()
+        ctx = self.app.ctx
 
+        def compute(conn: Any) -> list[MqSourceRow]:
+            return OrganizeService(conn, ctx.clock, ctx.journal, ctx.paths).mq_sources(
+                text=text, ext=ext, tool_types=chosen, others=others
+            )
+
+        self.sources.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
+        self.app.load(self.key, compute, lambda rows: self._show(rows, types))
+
+    def _show(self, rows: list[MqSourceRow], types: dict[str, str]) -> None:
         def kind(r: MqSourceRow) -> str:
             label = types.get(r.detected_type, tr("Non reconnu"))
             if r.certainty in ("probable", "possible") and r.detected_type in types:

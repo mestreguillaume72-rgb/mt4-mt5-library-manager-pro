@@ -9,6 +9,8 @@ validation : les originaux ne bougent pas.
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit
 
 from mtlm.app.families import FamilyRow, FamilyService
@@ -111,7 +113,20 @@ class IsolatedToolsPage(Page):
         )
 
     def refresh(self) -> None:
-        rows = self._rows()
+        """2.6.0 : liste lue en arrière-plan (la fenêtre reste utilisable)."""
+        text = self.search.text().strip() or None
+        ctx = self.app.ctx
+        tool_type = self.tool_type
+
+        def compute(conn: Any) -> list[FamilyRow]:
+            return FamilyService(conn, ctx.clock, ctx.journal).find(
+                text=text, tool_type=tool_type, limit=20000
+            )
+
+        self.tools.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
+        self.app.load(self.key, compute, self._show)
+
+    def _show(self, rows: list[FamilyRow]) -> None:
         fill_table(
             self.tools,
             [

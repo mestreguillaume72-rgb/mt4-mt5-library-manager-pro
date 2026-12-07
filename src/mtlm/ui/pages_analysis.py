@@ -37,8 +37,15 @@ from mtlm.app.sets import (
     SetService,
     certainty_label,
 )
-from mtlm.core.i18n import tr
-from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
+from mtlm.core.i18n import tr, tr_text
+from mtlm.ui.base import (
+    FlowLayout,
+    fill_table,
+    finish_fill,
+    make_table,
+    selected_value,
+    selected_values,
+)
 from mtlm.ui.pages_main import Page, two_columns, with_count
 from mtlm.ui.window import UiApp
 
@@ -57,6 +64,45 @@ EVIDENCE_LABELS = {
     "plateforme": "Plateforme MT4 / MT5",
     "lien_manuel": "Relié par vous",
 }
+
+#: Mots des détails de preuves (2.6.0 : affichés en clair et traduits, au lieu de
+#: « {'communs': 3, 'parametres_set': 10} »).
+DETAIL_KEYS = {
+    "communs": "en commun",
+    "parametres_set": "paramètres du SET",
+    "parametres_robot": "paramètres du robot",
+    "exemples": "exemples",
+    "parametres_lus_dans": "paramètres lus dans",
+    "compatibles": "compatibles",
+    "verifies": "vérifiés",
+    "incompatibles": "incompatibles",
+    "identiques": "identiques",
+    "inconnus": "inconnus du robot",
+    "constat": "constat",
+    "fichiers_du_lot": "fichiers du lot",
+    "motif": "motif",
+    "explication": "explication",
+    "ecart_max": "écart maximal",
+    "ecrit_dans_le_set": "écrit dans le SET",
+    "robot": "robot",
+    "set": "SET",
+}
+
+
+def detail_text(detail: object) -> str:
+    """Détail d'une preuve en mots, dans la langue choisie."""
+    if not isinstance(detail, dict):
+        return tr_text(str(detail))
+    parts = []
+    for key, value in detail.items():
+        if isinstance(value, list | tuple):
+            shown = ", ".join(str(v) for v in value) or "—"
+        elif isinstance(value, float):
+            shown = f"{value:g}"
+        else:
+            shown = tr_text(str(value))
+        parts.append(f"{tr(DETAIL_KEYS.get(str(key), str(key)))} : {shown}")
+    return tr_text(" ; ".join(parts))
 
 
 class SetsPage(Page):
@@ -123,7 +169,7 @@ class SetsPage(Page):
         compare_row = QHBoxLayout()
         self.compare_with = QSpinBox()
         self.compare_with.setRange(1, 2_000_000_000)
-        self.compare_with.setAccessibleName("SET à comparer")
+        self.compare_with.setAccessibleName(tr("SET à comparer"))
         compare_row.addWidget(QLabel(tr("Comparer le SET choisi avec le SET n°")))
         compare_row.addWidget(self.compare_with)
         compare_row.addStretch(1)
@@ -173,6 +219,7 @@ class SetsPage(Page):
             self._select_set(file_id)
 
     def _select_set(self, file_id: int) -> None:
+        finish_fill(self.sets)
         for row in range(self.sets.rowCount()):
             item = self.sets.item(row, 0)
             if item is not None and int(item.text()) == file_id:
@@ -205,7 +252,7 @@ class SetsPage(Page):
                 (
                     *r,
                     tr(
-                        PLACEMENT_LABELS.get(placements.get(int(r[0]), ""), tr("sans robot trouvé"))
+                        tr(PLACEMENT_LABELS.get(placements.get(int(r[0]), ""), "sans robot trouvé"))
                     ),
                 )
                 for r in rows
@@ -264,7 +311,7 @@ class SetsPage(Page):
             tr("Sélectionnez une association pour voir ses preuves.")
             if rows
             else tr("Aucun robot correspondant trouvé (SET orphelin).\n\nPourquoi ?\n")
-            + self._assoc().why_orphan(set_id)
+            + tr_text(self._assoc().why_orphan(set_id))
         )
 
     def _assoc_id(self) -> int | None:
@@ -278,11 +325,11 @@ class SetsPage(Page):
         lines = [
             tr(
                 "{v} — {v2} (poids {weight:g}, valeur {value:.2f}) : {detail}",
-                v=POLARITY[polarity],
-                v2=EVIDENCE_LABELS.get(kind, kind),
+                v=tr(POLARITY[polarity]),
+                v2=tr(EVIDENCE_LABELS.get(kind, kind)),
                 weight=weight,
                 value=value,
-                detail=detail,
+                detail=detail_text(detail),
             )
             for kind, weight, value, polarity, detail in self._assoc().evidence(assoc_id)
         ]
@@ -587,6 +634,7 @@ class FamiliesPage(Page):
 
     def __init__(self, app: UiApp) -> None:
         super().__init__(app)
+        self._select_after: int | None = None
         row = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("Rechercher une famille…"))
@@ -803,12 +851,23 @@ class FamiliesPage(Page):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = self._service().find(
-            text=self.search.text().strip() or None,
-            limit=2000,
-            tool_type=self.tool_type.currentData(),
-        )
-        prices = self._prices().prices()
+        """2.6.0 : familles, prix et valeur du stock lus en arrière-plan."""
+        text = self.search.text().strip() or None
+        tool_type = self.tool_type.currentData()
+        ctx = self.app.ctx
+
+        def compute(conn: Any) -> tuple[Any, Any, Any]:
+            prices = PriceService(conn, ctx.clock, ctx.journal)
+            rows = FamilyService(conn, ctx.clock, ctx.journal).find(
+                text=text, limit=2000, tool_type=tool_type
+            )
+            return rows, prices.prices(), prices.stock_value()
+
+        self.families.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
+        self.app.load("familles", compute, self._show)
+
+    def _show(self, found: tuple[Any, Any, Any]) -> None:
+        rows, prices, value = found
         fill_table(
             self.families,
             [
@@ -825,7 +884,6 @@ class FamiliesPage(Page):
                 for r in rows
             ],
         )
-        value = self._prices().stock_value()
         self.stock.setText(
             tr(
                 "Valeur de votre stock (prix indiqués par vous) : {value} — {priced} famille(s) "
@@ -837,9 +895,13 @@ class FamiliesPage(Page):
             )
         )
         self.load_members()
+        if self._select_after is not None:
+            family_id, self._select_after = self._select_after, None
+            self._select_family(family_id)
 
     def show_item(self, file_id: int) -> None:
         family_id = self._service().family_of(file_id)
+        self._select_after = family_id
         self.search.clear()
         self.tool_type.setCurrentIndex(0)
         self.refresh()
@@ -852,6 +914,9 @@ class FamiliesPage(Page):
                 )
             )
             return
+
+    def _select_family(self, family_id: int) -> None:
+        finish_fill(self.families)
         for row in range(self.families.rowCount()):
             item = self.families.item(row, 0)
             if item is not None and int(item.text()) == family_id:
@@ -873,7 +938,7 @@ class FamiliesPage(Page):
                 continue
             _row, basis, family_members = found
             if len(families) == 1:
-                reasons += [tr("Raison : {b}", b=b) for b in basis]
+                reasons += [tr("Raison : {b}", b=tr_text(b)) for b in basis]
             members += family_members
         if len(families) > 1:
             reasons.append(
@@ -892,7 +957,7 @@ class FamiliesPage(Page):
             rows.append(
                 (
                     link.companion_id,
-                    KIND_LABELS.get(link.kind, link.kind),
+                    tr(KIND_LABELS.get(link.kind, link.kind)),
                     link.confidence,
                     tr(LINK_PLACEMENTS[link.placement]),
                     link.tool_path.rpartition("/")[2],
@@ -911,7 +976,7 @@ class FamiliesPage(Page):
                 (
                     d.user_path.rpartition("/")[2],
                     d.used_path.rpartition("/")[2],
-                    DEPENDENCY_LABELS.get(d.kind, d.kind),
+                    tr(DEPENDENCY_LABELS.get(d.kind, d.kind)),
                     d.used_path,
                 )
                 for d in dependencies
@@ -925,7 +990,7 @@ class FamiliesPage(Page):
             [
                 (
                     m.file_id,
-                    RELATION_LABELS.get(m.relation, m.relation),
+                    tr(RELATION_LABELS.get(m.relation, m.relation)),
                     m.estimated_version,
                     m.version_basis,
                     m.rel_path,
@@ -1443,9 +1508,24 @@ class DuplicatesPage(Page):
         return DuplicateService(ctx.conn, ctx.clock, ctx.journal)
 
     def refresh(self) -> None:
-        service = self._service()
+        """2.6.0 : totaux, groupes et similarités lus en arrière-plan."""
         kind = self.group_kind.currentData()
-        count, extra, wasted = service.totals(kind)
+        similar_kind = self.kind.currentData()
+        ctx = self.app.ctx
+
+        def compute(conn: Any) -> tuple[Any, Any, Any]:
+            service = DuplicateService(conn, ctx.clock, ctx.journal)
+            return (
+                service.totals(kind),
+                service.groups(limit=5000, kind=kind),
+                service.similar(similar_kind, limit=5000),
+            )
+
+        self.groups.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
+        self.app.load("doublons", compute, self._show)
+
+    def _show(self, found: tuple[Any, Any, Any]) -> None:
+        (count, extra, wasted), groups, similar = found
         self.summary.setText(
             tr(
                 "{groups} groupe(s) de fichiers identiques · {extra} copie(s) en trop · "
@@ -1469,20 +1549,17 @@ class DuplicatesPage(Page):
                     g.sha256_hex[:20],
                     human_size(g.size * (g.member_count - 1)),
                 )
-                for g in service.groups(limit=5000, kind=kind)
+                for g in groups
             ],
         )
         labels = {
             "text_normalized_equal": tr("équivalent normalisé"),
             "text_similar": tr("source similaire"),
-            "set_similar": "SET similaire",
+            "set_similar": tr("SET similaire"),
         }
         fill_table(
             self.similar,
-            [
-                (round(r.score, 3), labels[r.kind], r.path_a, r.path_b, r.method)
-                for r in service.similar(self.kind.currentData(), limit=5000)
-            ],
+            [(round(r.score, 3), labels[r.kind], r.path_a, r.path_b, r.method) for r in similar],
         )
         self.load_members()
 

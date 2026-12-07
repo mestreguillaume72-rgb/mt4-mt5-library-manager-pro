@@ -143,20 +143,25 @@ class PriceService:
         """Valeur du stock : somme des prix des familles **encore présentes** (au moins un
         fichier en place), chaque famille une seule fois."""
         value = StockValue()
+        # 2.6.0 : le type n'est cherché que pour les familles qui ont un prix (avant : pour
+        # toutes, une demi-seconde sur 300 000 fichiers à chaque tableau de bord).
+        value.families = int(
+            self._conn.execute(
+                "SELECT count(DISTINCT m.family_id) FROM family_member m"
+                " JOIN file_record r ON r.id = m.file_id WHERE r.presence = 'present'"
+            ).fetchone()[0]
+        )
         rows = self._conn.execute(
             "SELECT p.amount_cents, p.currency, coalesce((SELECT a.detected_type"
             "  FROM family_member m JOIN file_analysis a ON a.file_id = m.file_id"
             "  WHERE m.family_id = f.id AND a.detected_type IN ('ea', 'indicator', 'script')"
             "  LIMIT 1), 'autre')"
-            " FROM file_family f LEFT JOIN tool_price p ON p.logical_key = f.logical_key"
+            " FROM file_family f JOIN tool_price p ON p.logical_key = f.logical_key"
             " AND p.platform = f.platform WHERE EXISTS (SELECT 1 FROM family_member m"
             " JOIN file_record r ON r.id = m.file_id WHERE m.family_id = f.id"
             " AND r.presence = 'present')"
         )
         for cents, currency, kind in rows:
-            value.families += 1
-            if cents is None:
-                continue
             value.priced += 1
             value.totals[currency] = value.totals.get(currency, 0) + int(cents)
             per = value.by_type.setdefault(str(kind), {})

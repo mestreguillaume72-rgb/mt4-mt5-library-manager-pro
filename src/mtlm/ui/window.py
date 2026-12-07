@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -24,7 +25,7 @@ from mtlm.app.context import AppContext, database_version
 from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
-from mtlm.ui.base import ActionRegistry, Dialogs, TaskFunction, TaskRunner
+from mtlm.ui.base import ActionRegistry, Dialogs, Loader, TaskFunction, TaskRunner
 from mtlm.ui.fx import Backdrop, HoloLogo, Reveal, Skyline
 from mtlm.ui.theme import app_icon
 
@@ -42,6 +43,55 @@ class UiApp:
         self.control: TaskControl | None = None
         self._listeners: list[Callable[[], None]] = []
         self.last_message = ""
+        self._loads: dict[str, int] = {}
+        self._loaders: set[Loader] = set()
+        self.load_errors: list[str] = []
+
+    # -- lecture des écrans en arrière-plan (2.6.0) -------------------------------------------
+    #: « 1 » : lecture directe, sans fil séparé (tests, diagnostic).
+    DIRECT_ENV = "MTLM_LECTURE_DIRECTE"
+
+    def load(
+        self,
+        key: str,
+        compute: Callable[[Any], Any],
+        show: Callable[[Any], None],
+    ) -> None:
+        """``compute(conn)`` dans un fil séparé, puis ``show(résultat)`` dans l'interface.
+        Seule la dernière lecture demandée pour ``key`` est affichée (un clic plus récent
+        l'emporte sur un calcul plus ancien)."""
+        number = self._loads.get(key, 0) + 1
+        self._loads[key] = number
+        if os.environ.get(self.DIRECT_ENV) == "1":
+            show(compute(self.ctx.conn))
+            return
+        loader = Loader(self.ctx.paths.database, compute)
+        self._loaders.add(loader)
+
+        def done(result: Any) -> None:
+            if self._loads.get(key) == number:
+                show(result)
+
+        def failed(message: str) -> None:
+            self.load_errors.append(f"{key} : {message}")
+            if self._loads.get(key) == number:
+                self.status(tr("Lecture impossible : {v}", v=message))
+
+        def finished() -> None:
+            self._loaders.discard(loader)
+            loader.deleteLater()
+
+        loader.done.connect(done)
+        loader.failed.connect(failed)
+        loader.finished.connect(finished)
+        loader.start()
+
+    def loading(self) -> bool:
+        return any(loader.isRunning() for loader in self._loaders)
+
+    def wait_loads(self, timeout_ms: int = 30_000) -> None:
+        for loader in list(self._loaders):
+            loader.wait(timeout_ms)
 
     # -- erreurs et messages --------------------------------------------------------------------
     def _show_error(self, action: str, exc: Exception) -> None:
@@ -304,4 +354,5 @@ class MainWindow(QMainWindow):
         if self.app.busy and self.app.control is not None:
             self.app.control.cancel()
             self.app.wait(30_000)
+        self.app.wait_loads()
         super().closeEvent(event)

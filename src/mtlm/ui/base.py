@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThread,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import QColor, QFont, QPainter
@@ -44,7 +45,7 @@ from mtlm.app.context import AppContext, open_app
 from mtlm.core.clock import Clock
 from mtlm.core.control import Cancelled, TaskControl
 from mtlm.core.errors import MtlmError
-from mtlm.core.i18n import tr
+from mtlm.core.i18n import language, tr, tr_text
 from mtlm.core.paths import AppPaths
 
 log = logging.getLogger("mtlm.ui")
@@ -187,17 +188,17 @@ class QtDialogs:
         answer = QMessageBox.question(
             parent,
             title,
-            text,
+            tr_text(text),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
 
     def info(self, parent: QWidget, title: str, text: str) -> None:
-        QMessageBox.information(parent, title, text)
+        QMessageBox.information(parent, title, tr_text(text))
 
     def error(self, parent: QWidget, title: str, text: str) -> None:
-        QMessageBox.critical(parent, title, text)
+        QMessageBox.critical(parent, title, tr_text(text))
 
     def ask_text(self, parent: QWidget, title: str, text: str, default: str = "") -> str | None:
         from PySide6.QtWidgets import QInputDialog
@@ -423,6 +424,40 @@ class TaskRunner(QThread):
             self.failed.emit(tr("Erreur inattendue : {exc}", exc=exc))
         else:
             self.succeeded.emit(result)
+
+
+class Loader(QThread):
+    """Lit les données d'un écran dans un fil séparé (2.6.0), avec sa propre connexion en
+    lecture seule : changer d'écran ne fige plus la fenêtre pendant les calculs sur une très
+    grande bibliothèque. ``compute(conn)`` ne touche à aucun élément de l'interface."""
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        database: Path,
+        compute: Callable[[Any], Any],
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._database = database
+        self._compute = compute
+
+    def run(self) -> None:
+        from mtlm.app.context import read_connection
+
+        try:
+            conn = read_connection(self._database)
+            try:
+                result = self._compute(conn)
+            finally:
+                conn.close()
+        except Exception as exc:
+            log.error("Lecture d'écran en échec :\n%s", traceback.format_exc())
+            self.failed.emit(str(exc))
+        else:
+            self.done.emit(result)
 
 
 # ---- tableaux -----------------------------------------------------------------------------------
@@ -652,13 +687,14 @@ def make_table(
     retire la ligne, sans clavier) ; Cmd+A ou Ctrl+A sélectionne tout. ``noun`` : ce que compte la
     liste (« fichier », « groupe »…), affiché sous elle avec le nombre sélectionné."""
     table = QTableWidget(0, len(headers))
-    count = QLabel(f"0 {noun}")
+    count = QLabel()
     count.setObjectName("cardHint")
     count.setAccessibleName(tr("Nombre d'éléments de la liste"))
     table.count_label = count  # type: ignore[attr-defined]
     table.count_noun = noun  # type: ignore[attr-defined]
     table.itemSelectionChanged.connect(lambda: update_count(table))
-    table.setHorizontalHeaderLabels([h.upper() for h in headers])
+    update_count(table)
+    table.setHorizontalHeaderLabels([tr_text(h).upper() for h in headers])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(
@@ -748,11 +784,22 @@ class FlowLayout(QLayout):
         return y + line - rect.y()
 
 
+#: 2.6.0 : lignes affichées tout de suite ; les suivantes arrivent par paquets, sans figer
+#: l'écran (une liste de 200 000 lignes demandait plusieurs secondes d'un seul bloc).
+FILL_NOW = 800
+FILL_STEP = 2500
+
+
 def fill_table(table: QTableWidget, rows: Sequence[Sequence[Any]]) -> None:
     """Remplit la liste. 2.2.2 : la sélection suit les **lignes** (valeur de la première
     colonne : n° de fichier, de groupe…), pas leur position. Avant, après une mise à jour
     (Corbeille, nouvel ordre), la ligne restait sélectionnée à la même place alors qu'elle
-    montrait un autre élément."""
+    montrait un autre élément.
+
+    2.6.0 : une longue liste est remplie par paquets entre deux gestes de l'utilisateur ; le
+    nombre de lignes est juste tout de suite, et toute lecture de la sélection (ou de toutes
+    les lignes) termine d'abord le remplissage (:func:`finish_fill`)."""
+    _drop_pending(table)
     model = table.selectionModel()
     before = {
         item.text()
@@ -763,34 +810,125 @@ def fill_table(table: QTableWidget, rows: Sequence[Sequence[Any]]) -> None:
     try:
         table.clearSelection()
         table.setSortingEnabled(False)
+        table.setRowCount(0)  # vider d'abord : bien plus rapide que remplacer case par case
         table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            for c, value in enumerate(row):
-                item = QTableWidgetItem("" if value is None else str(value))
-                if isinstance(value, int | float) and not isinstance(value, bool):
-                    item.setData(Qt.ItemDataRole.EditRole, value)
-                table.setItem(r, c, item)
-        after: set[str] = set()
-        if before and model is not None:
-            flags = (
-                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
-            )
-            for r, row in enumerate(rows):
+        _put_rows(table, rows, 0, min(len(rows), FILL_NOW))
+    finally:
+        table.blockSignals(blocked)
+    table.resizeColumnsToContents()
+    state = _FillState(list(rows), min(len(rows), FILL_NOW), before)
+    if state.next < len(rows):
+        table._mtlm_fill = state  # type: ignore[attr-defined]
+        QTimer.singleShot(0, lambda: _fill_more(table, state))
+    else:
+        _finish(table, state)
+
+
+@dataclass
+class _FillState:
+    rows: list[Sequence[Any]]
+    next: int
+    before: set[str]
+
+
+def _cell_text(value: Any, column: int, translate: bool) -> str:
+    """Texte d'une case. 2.6.0 : hors langue française, un texte enregistré en français
+    (raison, avertissement…) est traduit ; jamais la 1re colonne (n°), ni un chemin."""
+    if value is None:
+        return ""
+    text = str(value)
+    if translate and column and isinstance(value, str) and "/" not in text and "\\" not in text:
+        return tr_text(text)
+    return text
+
+
+def _put_rows(table: QTableWidget, rows: Sequence[Sequence[Any]], start: int, stop: int) -> None:
+    edit = Qt.ItemDataRole.EditRole
+    translate = language() != "fr"
+    for r in range(start, stop):
+        for c, value in enumerate(rows[r]):
+            item = QTableWidgetItem(_cell_text(value, c, translate))
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                item.setData(edit, value)
+            table.setItem(r, c, item)
+
+
+def _drop_pending(table: QTableWidget) -> None:
+    if getattr(table, "_mtlm_fill", None) is not None:
+        table._mtlm_fill = None  # type: ignore[attr-defined]
+
+
+def _fill_more(table: QTableWidget, state: _FillState) -> None:
+    try:
+        if getattr(table, "_mtlm_fill", None) is not state:
+            return  # liste remplie à nouveau entre-temps, ou déjà terminée
+    except RuntimeError:  # liste détruite
+        return
+    stop = min(len(state.rows), state.next + FILL_STEP)
+    blocked = table.blockSignals(True)
+    try:
+        _put_rows(table, state.rows, state.next, stop)
+    finally:
+        table.blockSignals(blocked)
+    state.next = stop
+    if stop < len(state.rows):
+        QTimer.singleShot(0, lambda: _fill_more(table, state))
+    else:
+        table._mtlm_fill = None  # type: ignore[attr-defined]
+        _finish(table, state)
+
+
+def finish_fill(table: QTableWidget) -> None:
+    """Termine tout de suite un remplissage en cours (avant de lire la sélection ou de
+    parcourir toutes les lignes)."""
+    state = getattr(table, "_mtlm_fill", None)
+    if state is None:
+        return
+    table._mtlm_fill = None  # type: ignore[attr-defined]
+    blocked = table.blockSignals(True)
+    try:
+        _put_rows(table, state.rows, state.next, len(state.rows))
+    finally:
+        table.blockSignals(blocked)
+    state.next = len(state.rows)
+    _finish(table, state)
+
+
+def _finish(table: QTableWidget, state: _FillState) -> None:
+    """Fin du remplissage : sélection d'avant remise sur les mêmes éléments."""
+    model = table.selectionModel()
+    if model is not None and model.selectedRows():
+        update_count(table)  # choisi pendant le remplissage : on n'y touche pas
+        return
+    after: set[str] = set()
+    if state.before and model is not None:
+        flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+        blocked = table.blockSignals(True)
+        try:
+            for r, row in enumerate(state.rows):
                 key = "" if not row or row[0] is None else str(row[0])
-                if key in before:
+                if key in state.before:
                     model.select(table.model().index(r, 0), flags)
                     after.add(key)
                     if table.selectionMode() != QAbstractItemView.SelectionMode.MultiSelection:
                         break
-    finally:
-        table.blockSignals(blocked)
-    table.resizeColumnsToContents()
+        finally:
+            table.blockSignals(blocked)
     update_count(table)
-    if before != after:
+    if state.before != after:
         table.itemSelectionChanged.emit()
 
 
+def _ready(table: QTableWidget, rows: Sequence[QModelIndex]) -> None:
+    """Termine le remplissage seulement si une ligne choisie n'est pas encore remplie."""
+    if getattr(table, "_mtlm_fill", None) is not None and any(
+        table.item(index.row(), 0) is None for index in rows
+    ):
+        finish_fill(table)
+
+
 def selected_value(table: QTableWidget, column: int = 0) -> str | None:
+    _ready(table, table.selectionModel().selectedRows())
     rows = table.selectionModel().selectedRows()
     if not rows:
         return None
@@ -800,6 +938,7 @@ def selected_value(table: QTableWidget, column: int = 0) -> str | None:
 
 def selected_values(table: QTableWidget, column: int = 0) -> list[str]:
     """Valeurs de la colonne pour toutes les lignes sélectionnées, dans l'ordre affiché."""
+    _ready(table, table.selectionModel().selectedRows())
     rows = sorted({index.row() for index in table.selectionModel().selectedRows()})
     values = []
     for row in rows:

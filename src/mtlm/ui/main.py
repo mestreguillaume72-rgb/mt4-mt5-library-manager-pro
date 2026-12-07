@@ -14,7 +14,7 @@ from mtlm import APP_NAME, __version__
 from mtlm.app.context import migration_pending, open_app, prepare_database
 from mtlm.core.clock import Clock
 from mtlm.core.errors import MtlmError
-from mtlm.core.i18n import tr
+from mtlm.core.i18n import tr, tr_text
 from mtlm.core.paths import AppPaths, default_paths
 from mtlm.ui.base import Dialogs, QtDialogs
 from mtlm.ui.pages_actions import (
@@ -196,6 +196,10 @@ def autotest(source: Path, report: Path | None = None) -> int:
         qt_app.processEvents()
         for key in pages:
             window.navigate(key)
+            qt_app.processEvents()
+        window.app.wait_loads()  # 2.6.0 : écrans lus en arrière-plan
+        qt_app.processEvents()
+        dialogs.errors.extend(window.app.load_errors)
         files = int(window.pages["tableau"].values["files"].text().replace(" ", "") or 0)
         log = window.pages["analyse"].log.toPlainText()
         window.app.ctx.close()
@@ -309,7 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except MtlmError as exc:
         from PySide6.QtWidgets import QMessageBox
 
-        QMessageBox.critical(None, APP_NAME, f"Démarrage impossible : {exc}")
+        QMessageBox.critical(None, APP_NAME, tr_text(f"Démarrage impossible : {exc}"))
         return 1
     ctx = window.app.ctx
     _ALIVE[:] = [window]

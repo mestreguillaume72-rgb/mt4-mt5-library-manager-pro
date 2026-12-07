@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.6.0] — Très grande bibliothèque : écran fluide, tout traduit
+
+### Corrigé
+- **Changer d'onglet figeait l'écran** sur une très grande bibliothèque (700 000 à
+  1 000 000 de fichiers). Les écrans lourds (Tableau de bord, Familles, Doublons, Robots
+  isolés, Indicateurs isolés, Sources MQ4/MQ5) lisent leurs chiffres **en arrière-plan** :
+  le changement d'onglet est immédiat et la liste s'affiche dès qu'elle est prête
+  (« Chargement… » en attendant). Mesuré sur 300 000 fichiers : la fenêtre ne bloque
+  jamais plus de 0,4 s (avant : jusqu'à 2 s, environ 7 s projetées sur 1 000 000).
+- **Longues listes** : les premières lignes apparaissent tout de suite, les suivantes
+  arrivent par paquets sans figer la fenêtre. Le nombre de lignes est juste
+  immédiatement ; « Tout sélectionner » et les boutons d'action prennent toujours toutes
+  les lignes.
+- **Valeur du stock** calculée plus vite (le type n'est plus cherché que pour les
+  familles qui ont un prix).
+- **Traductions (anglais, espagnol)** : plus aucun texte français dans les écrans en
+  anglais. Étaient restés en français : noms des étapes et résumés dans le journal de
+  l'analyse, état et type des tâches, raisons des liaisons robot ↔ SET et des fichiers
+  liés, preuves des associations (avant : « {'communs': 3, …} », maintenant en clair),
+  raisons des familles, problèmes des archives, types de fichiers, messages de copie,
+  de Corbeille et de sauvegarde, nom de liste « 0 fichier ». Ces textes sont enregistrés
+  en français dans la base et traduits à l'affichage : **inutile de relancer l'analyse**.
+
 ## [2.5.2] — Correctif
 
 ### Corrigé

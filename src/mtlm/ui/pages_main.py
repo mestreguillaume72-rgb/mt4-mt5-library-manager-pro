@@ -42,7 +42,7 @@ from mtlm.app.prices import PriceService
 from mtlm.app.scan import ScanService
 from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
-from mtlm.core.i18n import tr
+from mtlm.core.i18n import N_, tr, tr_text
 from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
 from mtlm.ui.fx import CountLabel, EnergyBar, NeonLine
 from mtlm.ui.theme import glow
@@ -268,8 +268,9 @@ class Page(QWidget):
 
         self.app.run_task(tr("Corbeille"), work, done)
 
-    def trash_selected(self, table: Any, origin: str, what: str = "fichier(s)") -> None:
+    def trash_selected(self, table: Any, origin: str, what: str = N_("fichier(s)")) -> None:
         """Bouton « Mettre à la Corbeille » d'un écran : les lignes choisies (colonne N°)."""
+        what = tr(what)
         chosen = [int(v) for v in selected_values(table) if v.isdigit()]
         if not chosen:
             self.app.dialogs.info(
@@ -632,71 +633,23 @@ class DashboardPage(Page):
             restyle(frame)
             glow(frame, tone or None, 55)
 
-    def _count(self, sql: str) -> int:
-        return int(self.conn.execute(sql).fetchone()[0] or 0)
-
     def refresh(self) -> None:
-        stats = InventoryService(self.conn).stats()
-        sources = self._count("SELECT count(*) FROM source_root WHERE status <> 'removed'")
-        analysed = self._count(
-            "SELECT count(*) FROM job WHERE kind = 'duplicates' AND state = 'completed'"
-        )
-        values: dict[str, Any] = {
-            "sources": sources,
-            "files": stats.files,
-            "size": human_size(stats.total_bytes),
-            "missing": stats.missing,
-            "hashed": stats.by_hash_state.get("validated", 0),
-            "hash_todo": sum(v for k, v in stats.by_hash_state.items() if k != "validated"),
-            "robots": self._count(
-                "SELECT count(*) FROM file_analysis WHERE detected_type IN"
-                " ('ea', 'indicator', 'script')"
-            ),
-            "sets": self._count("SELECT count(*) FROM set_file"),
-            "assoc_strong": self._count(
-                "SELECT count(DISTINCT set_file_id) FROM association"
-                " WHERE level = 'forte' AND user_decision <> 'rejected'"
-                " OR user_decision = 'accepted'"
-            ),
-            "assoc_check": AssociationService(
-                self.conn, self.app.ctx.clock, self.app.ctx.journal
-            ).to_review_count(),
-            "assoc_ok": self._count(
-                "SELECT count(*) FROM association WHERE user_decision = 'accepted'"
-            ),
-            "orphans": self._count(
-                "SELECT count(*) FROM set_file sf WHERE NOT EXISTS (SELECT 1"
-                " FROM association a WHERE a.set_file_id = sf.file_id)"
-            ),
-            "families": self._count("SELECT count(*) FROM file_family"),
-            "dup_groups": self._count("SELECT count(*) FROM duplicate_group"),
-            "reclaim": self._count(
-                "SELECT count(*) FROM duplicate_member WHERE admissible_for_quarantine = 1"
-            ),
-            "quarantined": self._count("SELECT count(*) FROM file_record WHERE in_quarantine = 1"),
-            "protected": self._count(
-                "SELECT count(*) FROM archive_scan a JOIN file_record f ON f.id = a.file_id"
-                " WHERE f.presence = 'present' AND (a.status = 'encrypted' OR EXISTS"
-                " (SELECT 1 FROM archive_entry e WHERE e.archive_file_id = a.file_id"
-                "  AND (e.status = 'encrypted' OR e.is_encrypted = 1)))"
-            ),
-            "in_archives": self._count(
-                "SELECT count(*) FROM archive_entry e JOIN file_record f"
-                " ON f.id = e.archive_file_id WHERE f.presence = 'present' AND e.is_dir = 0"
-            ),
-            "in_archives_tools": self._count(
-                "SELECT count(*) FROM archive_entry e JOIN file_record f"
-                " ON f.id = e.archive_file_id WHERE f.presence = 'present' AND e.is_dir = 0"
-                " AND (lower(e.inner_path) LIKE '%.mq4' OR lower(e.inner_path) LIKE '%.mq5'"
-                " OR lower(e.inner_path) LIKE '%.ex4' OR lower(e.inner_path) LIKE '%.ex5'"
-                " OR lower(e.inner_path) LIKE '%.set')"
-            ),
-        }
+        """2.6.0 : chiffres lus en arrière-plan (au démarrage et après chaque analyse, la
+        fenêtre reste utilisable sur une très grande bibliothèque)."""
+        ctx = self.app.ctx
+        self.app.load("tableau", lambda conn: _dashboard_data(conn, ctx), self._show)
+
+    def _show(self, data: dict[str, Any]) -> None:
+        values, stock, analysed = data["values"], data["stock"], data["analysed"]
         for key, value in values.items():
             self.values[key].setText(fmt(value) if isinstance(value, int) else str(value))
         self._apply_tones(values, analysed > 0)
-        stock = PriceService(self.conn, self.app.ctx.clock, self.app.ctx.journal).stock_value()
         self.values["stock_value"].setText(stock.text)
+        self._show_rest(data)
+
+    def _show_rest(self, data: dict[str, Any]) -> None:
+        stats, sources, analysed = data["stats"], data["sources"], data["analysed"]
+        values, stock = data["values"], data["stock"]
         self.hints["families"].setText(
             tr(
                 "Valeur du stock : {value} ({priced} avec prix)",
@@ -760,7 +713,7 @@ class DashboardPage(Page):
                         v3=fmt(int(values["assoc_check"])),
                         v4=fmt(int(values["reclaim"])),
                     )
-                    + self._placement_sentence()
+                    + self._placement_sentence(data["set_counts"], data["linked_counts"])
                 )
             else:
                 self.summary.setText(tr("Étape suivante : cliquez sur <b>« Tout analyser »</b>."))
@@ -782,11 +735,8 @@ class DashboardPage(Page):
             text += tr(" ; 🔒 <b>{v}</b> archive(s) protégée(s) par mot de passe", v=fmt(protected))
         return text
 
-    def _placement_sentence(self) -> str:
-        from mtlm.app.sets import AssociationService
-
-        ctx = self.app.ctx
-        counts = AssociationService(ctx.conn, ctx.clock, ctx.journal).placement_counts()
+    @staticmethod
+    def _placement_sentence(counts: dict[str, int], linked: dict[str, int]) -> str:
         text = ""
         if sum(counts.values()):
             text += tr(
@@ -800,9 +750,6 @@ class DashboardPage(Page):
                 v4=fmt(counts["avec_autre_robot"]),
                 v5=fmt(counts["orphelins"]),
             )
-        from mtlm.app.companions import CompanionService
-
-        linked = CompanionService(ctx.conn, ctx.clock, ctx.journal).placement_counts()
         if sum(linked.values()):
             text += tr(
                 "<br><b>Images, sons, documents, modèles, DLL</b> : <b>{v}</b> rangé(s) "
@@ -816,6 +763,74 @@ class DashboardPage(Page):
                 v5=fmt(linked["sans_outil"]),
             )
         return text
+
+
+def _dashboard_data(conn: Any, ctx: Any) -> dict[str, Any]:
+    """Tous les chiffres du tableau de bord (lus hors de l'interface)."""
+    from mtlm.app.companions import CompanionService
+
+    def count(sql: str) -> int:
+        return int(conn.execute(sql).fetchone()[0] or 0)
+
+    stats = InventoryService(conn).stats()
+    sources = count("SELECT count(*) FROM source_root WHERE status <> 'removed'")
+    analysed = count("SELECT count(*) FROM job WHERE kind = 'duplicates' AND state = 'completed'")
+    values: dict[str, Any] = {
+        "sources": sources,
+        "files": stats.files,
+        "size": human_size(stats.total_bytes),
+        "missing": stats.missing,
+        "hashed": stats.by_hash_state.get("validated", 0),
+        "hash_todo": sum(v for k, v in stats.by_hash_state.items() if k != "validated"),
+        "robots": count(
+            "SELECT count(*) FROM file_analysis WHERE detected_type IN"
+            " ('ea', 'indicator', 'script')"
+        ),
+        "sets": count("SELECT count(*) FROM set_file"),
+        "assoc_strong": count(
+            "SELECT count(DISTINCT set_file_id) FROM association"
+            " WHERE level = 'forte' AND user_decision <> 'rejected'"
+            " OR user_decision = 'accepted'"
+        ),
+        "assoc_check": AssociationService(conn, ctx.clock, ctx.journal).to_review_count(),
+        "assoc_ok": count("SELECT count(*) FROM association WHERE user_decision = 'accepted'"),
+        "orphans": count(
+            "SELECT count(*) FROM set_file sf WHERE NOT EXISTS (SELECT 1"
+            " FROM association a WHERE a.set_file_id = sf.file_id)"
+        ),
+        "families": count("SELECT count(*) FROM file_family"),
+        "dup_groups": count("SELECT count(*) FROM duplicate_group"),
+        "reclaim": count(
+            "SELECT count(*) FROM duplicate_member WHERE admissible_for_quarantine = 1"
+        ),
+        "quarantined": count("SELECT count(*) FROM file_record WHERE in_quarantine = 1"),
+        "protected": count(
+            "SELECT count(*) FROM archive_scan a JOIN file_record f ON f.id = a.file_id"
+            " WHERE f.presence = 'present' AND (a.status = 'encrypted' OR EXISTS"
+            " (SELECT 1 FROM archive_entry e WHERE e.archive_file_id = a.file_id"
+            "  AND (e.status = 'encrypted' OR e.is_encrypted = 1)))"
+        ),
+        "in_archives": count(
+            "SELECT count(*) FROM archive_entry e JOIN file_record f"
+            " ON f.id = e.archive_file_id WHERE f.presence = 'present' AND e.is_dir = 0"
+        ),
+        "in_archives_tools": count(
+            "SELECT count(*) FROM archive_entry e JOIN file_record f"
+            " ON f.id = e.archive_file_id WHERE f.presence = 'present' AND e.is_dir = 0"
+            " AND (lower(e.inner_path) LIKE '%.mq4' OR lower(e.inner_path) LIKE '%.mq5'"
+            " OR lower(e.inner_path) LIKE '%.ex4' OR lower(e.inner_path) LIKE '%.ex5'"
+            " OR lower(e.inner_path) LIKE '%.set')"
+        ),
+    }
+    return {
+        "stats": stats,
+        "sources": sources,
+        "analysed": analysed,
+        "values": values,
+        "stock": PriceService(conn, ctx.clock, ctx.journal).stock_value(),
+        "set_counts": AssociationService(conn, ctx.clock, ctx.journal).placement_counts(),
+        "linked_counts": CompanionService(conn, ctx.clock, ctx.journal).placement_counts(),
+    }
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1072,8 +1087,8 @@ class AnalysisPage(Page):
             [
                 (
                     j.id,
-                    JOB_KIND_LABELS.get(j.kind, j.kind),
-                    JOB_STATE_LABELS.get(j.state, j.state),
+                    tr(JOB_KIND_LABELS.get(j.kind, j.kind)),
+                    tr(JOB_STATE_LABELS.get(j.state, j.state)),
                     j.progress_done,
                     j.errors_count,
                     j.created_at,
@@ -1112,8 +1127,12 @@ class AnalysisPage(Page):
 
         summary = ResetService(self.conn, self.app.ctx.journal).reset()
         self.log.appendPlainText(
-            f"Résultats d'analyse effacés ({summary.files_to_reread} fichier(s) à relire, "
-            f"{summary.files_forgotten} fichier(s) disparu(s) oublié(s))."
+            tr(
+                "Résultats d'analyse effacés ({reread} fichier(s) à relire, {forgotten} "
+                "fichier(s) disparu(s) oublié(s)).",
+                reread=summary.files_to_reread,
+                forgotten=summary.files_forgotten,
+            )
         )
         self.refresh()
         if self.app.dialogs.confirm(
@@ -1139,12 +1158,13 @@ class AnalysisPage(Page):
 
         def done(results: list[tuple[str, str]]) -> None:
             for label, summary in results:
-                self.log.appendPlainText(f"✔ {label} : {summary}")
+                self.log.appendPlainText(tr("✔ {label} : {summary}", label=label, summary=summary))
             self.current.setText(tr("Analyse terminée."))
 
         if self.app.run_task(tr("Analyse"), work, done, self.current.setText):
             self.progress.setRange(0, 0)  # indéterminé pendant le travail
-            self.log.appendPlainText(f"▶ Étapes lancées : {', '.join(keys)}")
+            labels = [tr(step.label) for step in STEPS if step.key in keys]
+            self.log.appendPlainText(tr("▶ Étapes lancées : {v}", v=", ".join(labels)))
 
     def pause(self) -> None:
         if self.app.busy and self.app.control is not None:
@@ -1175,7 +1195,12 @@ class AnalysisPage(Page):
         if kind is not None and kind[0] == "hash":
             groups = service.hash_error_summary()
             text = "\n\n".join(
-                f"{count} fichier(s) : {message}\n   exemple : {example}"
+                tr(
+                    "{count} fichier(s) : {message}\n   exemple : {example}",
+                    count=count,
+                    message=tr_text(message),
+                    example=example,
+                )
                 for message, count, example in groups
             )
             if any(
@@ -1688,7 +1713,9 @@ class DetailPage(Page):
     def show_current(self) -> None:
         lines = file_detail_lines(self.conn, self.file_id.value())
         self.text.setPlainText(
-            "\n".join(lines) if lines else tr("Fichier {v} inconnu.", v=self.file_id.value())
+            "\n".join(tr_text(line) for line in lines)
+            if lines
+            else tr("Fichier {v} inconnu.", v=self.file_id.value())
         )
 
     def refresh(self) -> None:

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -53,6 +54,52 @@ def tr(text: str, /, **values: object) -> str:
         return translated.format(**values)
     except (KeyError, IndexError, ValueError):
         return text.format(**values)  # traduction abîmée : le français, jamais d'erreur
+
+
+_PIECES = re.compile(r"( ; | : | — |; |\n)")
+_QUOTED = re.compile(r"« [^«»]* »")
+
+
+def _piece(cat: dict[str, str], piece: str) -> str:
+    if not piece.strip():
+        return piece
+    found = cat.get(piece)
+    if found is not None:
+        return found
+    for suffix in (" : ", " :"):  # début fixe enregistré avec ses deux-points
+        if piece + suffix in cat:
+            return cat[piece + suffix].rstrip(" :")
+    quoted = _QUOTED.findall(piece)
+    if len(quoted) == 1:  # « nom » variable : « même arborescence « Robots » »
+        template = cat.get(_QUOTED.sub("« {v} »", piece))
+        if template is not None:
+            return template.replace("« {v} »", quoted[0])
+    return piece
+
+
+def tr_text(text: str) -> str:
+    """Texte **enregistré** en français (raison, avertissement, message d'erreur…) traduit à
+    l'affichage (2.6.0) : en entier s'il est connu, sinon morceau par morceau (séparés par
+    « : », « ; », « — »). Les morceaux inconnus (noms de fichiers, chemins, nombres) restent
+    tels quels : rien n'est jamais perdu ni inventé."""
+    if _current == DEFAULT or not text:
+        return text
+    cat = catalog(_current)
+    whole = cat.get(text)
+    if whole is not None:
+        return whole
+    # « : » et « ; » sans espace avant, hors français
+    spacing = {" : ": ": ", " ; ": "; "}
+    return "".join(
+        spacing.get(part, part) if index % 2 else _piece(cat, part)
+        for index, part in enumerate(_PIECES.split(text))
+    )
+
+
+def N_(text: str, /) -> str:  # noqa: N802 (convention gettext)
+    """Marque un texte à traduire plus tard avec ``tr`` (il est seulement relevé par
+    ``tools/i18n_extract.py``)."""
+    return text
 
 
 def best_language(system_name: str) -> str:

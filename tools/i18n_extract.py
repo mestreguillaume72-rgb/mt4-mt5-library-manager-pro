@@ -92,6 +92,19 @@ def registry_texts() -> set[str]:
     add([why for _level, why in mt_risk.SENSITIVE_DLLS.values()])
     add(mt_risk.MQL_INFO)
     add(mt_risk.EXECUTABLE_EXTS)
+    # 2.6.0 : textes enregistrés en français par le moteur, traduits à l'affichage
+    from mtlm.core.stored_texts import STORED_TEXTS
+    from mtlm.formats import signatures
+    from mtlm.matching import associations
+    from mtlm.ui import pages_analysis
+
+    add(STORED_TEXTS)
+    add(signatures.LABELS)
+    add(associations.ORIGIN_LABELS)
+    add(pages_analysis.DECISIONS)
+    add(pages_analysis.POLARITY)
+    add(pages_analysis.EVIDENCE_LABELS)
+    add(pages_analysis.DETAIL_KEYS)
     return found
 
 

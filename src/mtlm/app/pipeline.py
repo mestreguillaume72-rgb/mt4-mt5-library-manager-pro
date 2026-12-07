@@ -112,7 +112,7 @@ def duration_text(seconds: float) -> str:
     hours, minutes = divmod(minutes, 60)
     if hours:
         return tr("{hours} h {minutes:02d} min", hours=hours, minutes=minutes)
-    return f"{minutes} min"
+    return tr("{minutes} min", minutes=minutes)
 
 
 def hash_progress_text(summary: HashSummary) -> str:
@@ -222,7 +222,12 @@ def _recognize(ctx: AppContext, control: TaskControl, report: Report) -> str:
 
 def _sets(ctx: AppContext, control: TaskControl, _report: Report) -> str:
     summary = SetService(ctx.conn, ctx.clock, ctx.journal).parse_all(control=control)
-    return f"{summary.parsed} SET analysé(s) ({summary.mt4} MT4, {summary.mt5} MT5)"
+    return tr(
+        "{parsed} SET analysé(s) ({mt4} MT4, {mt5} MT5)",
+        parsed=summary.parsed,
+        mt4=summary.mt4,
+        mt5=summary.mt5,
+    )
 
 
 def _associate(ctx: AppContext, control: TaskControl, _report: Report) -> str:
@@ -289,6 +294,6 @@ def run_steps(
             def prefixed(text: str, prefix: str = prefix) -> None:
                 report(prefix + text)
 
-            prefixed(f"{step.label}…")
-            results.append((step.label, step.run(ctx, control, prefixed)))
+            prefixed(f"{tr(step.label)}…")
+            results.append((tr(step.label), step.run(ctx, control, prefixed)))
     return results

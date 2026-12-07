@@ -138,6 +138,12 @@ def open_app(paths: AppPaths, clock: Clock | None = None, *, recover: bool = Tru
     return AppContext(paths, used_clock, conn, journal, migrator, log_file, applied)
 
 
+def read_connection(database: Path) -> sqlite3.Connection:
+    """Connexion en lecture seule à la base (2.6.0 : lecture des écrans en arrière-plan,
+    pendant que l'interface garde la sienne)."""
+    return connect(database, read_only=True)
+
+
 def close_logs() -> None:
     """Ferme le fichier journal de l'application (Windows : sinon il ne peut pas être
     effacé ni déplacé tant que l'application tourne)."""

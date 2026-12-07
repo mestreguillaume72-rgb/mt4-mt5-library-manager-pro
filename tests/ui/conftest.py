@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# 2.6.0 : les écrans lourds se lisent en arrière-plan ; les tests les lisent directement
+# (test dédié à la lecture en arrière-plan : test_ui_260.py).
+os.environ.setdefault("MTLM_LECTURE_DIRECTE", "1")
 
 from collections.abc import Iterator
 from pathlib import Path

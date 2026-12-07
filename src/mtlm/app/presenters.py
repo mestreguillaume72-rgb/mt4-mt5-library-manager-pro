@@ -95,9 +95,9 @@ def file_detail_lines(conn: sqlite3.Connection, file_id: int) -> list[str] | Non
     lines.append(
         tr(
             "Type reconnu : {v} — plateforme {platform} — certitude {v2}",
-            v=TYPE_LABELS.get(info.detected_type, info.detected_type),
+            v=tr(TYPE_LABELS.get(info.detected_type, info.detected_type)),
             platform=info.platform,
-            v2=CERTAINTY_LABELS[info.certainty],
+            v2=tr(CERTAINTY_LABELS[info.certainty]),
         )
     )
     lines += [tr("  preuve : {reason}", reason=reason) for reason in info.basis]
