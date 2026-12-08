@@ -1,0 +1,95 @@
+"""2.6.2 — analyse inachevée signalée (jamais un tableau de bord « à zéro » sans
+explication), doublons calculables à part, et changer de langue ne touche que la langue."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from mtlm.core.i18n import language
+from mtlm.ui.window import MainWindow
+from tests.ui.conftest import FakeDialogs
+from tests.ui.test_ui import build_library, click, wait_idle
+
+
+def _analyse_sans_doublons(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, lib: Path
+) -> None:
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    page: Any = window.pages["analyse"]
+    for key, check in page.checks.items():
+        check.setChecked(key != "doublons")  # comme une analyse arrêtée avant la fin
+    page.start_selected()
+    wait_idle(window, qtbot)
+
+
+def test_analyse_inachevee_puis_doublons_calcules(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    lib = tmp_path / "lib"
+    build_library(lib)
+    (lib / "Copies" / "Scalper.ex4").write_bytes(bytes(range(256)))
+    _analyse_sans_doublons(window, qtbot, dialogs, lib)
+    window.navigate("tableau")
+    dash: Any = window.pages["tableau"]
+    dash.refresh()
+    assert "ne s'est pas terminée" in dash.summary.text()
+    assert "inachevée" in dash.step_status[1].text()
+    assert dash.values["files"].text() != "0"
+    window.navigate("doublons")
+    page: Any = window.pages["doublons"]
+    page.refresh()
+    assert page.groups.rowCount() == 0
+    assert "Calculer les doublons maintenant" in page.summary.text()
+    click(window, qtbot, "doublons.calculer")
+    wait_idle(window, qtbot)
+    page.refresh()
+    assert page.groups.rowCount() == 2
+    assert "groupe(s) de fichiers identiques" in page.summary.text()
+    window.navigate("tableau")
+    dash.refresh()
+    assert "ne s'est pas terminée" not in dash.summary.text()
+    assert dash.values["dup_groups"].text() == "2"
+
+
+def test_langue_ne_touche_que_la_langue(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    lib = tmp_path / "lib"
+    build_library(lib)
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    click(window, qtbot, "tableau.analyser")
+    wait_idle(window, qtbot)
+    dash: Any = window.pages["tableau"]
+    dash.refresh()
+    before = {k: v.text() for k, v in dash.values.items()}
+    window.navigate("parametres")
+    settings: Any = window.pages["parametres"]
+    settings.language.setCurrentIndex(settings.language.findData("en"))
+    english: Any = window.rebuilt
+    assert english is not None and language() == "en"
+    english.app.wait_loads()
+    english_dash: Any = english.pages["tableau"]
+    english_dash.refresh()
+    assert {k: v.text() for k, v in english_dash.values.items()} == before
+    english.navigate("analyse")
+    log = english.pages["analyse"].log.toPlainText()
+    assert "Last analysis finished" in log  # pas un écran vide « jamais analysé »
+    back: Any = english.pages["parametres"]
+    back.language.setCurrentIndex(back.language.findData("fr"))
+    assert language() == "fr"
+    assert english.rebuilt.app.ctx is english.app.ctx  # même base, mêmes données
+
+
+def test_langue_refusee_pendant_une_tache(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, monkeypatch: Any
+) -> None:
+    window.navigate("parametres")
+    page: Any = window.pages["parametres"]
+    monkeypatch.setattr(type(window.app), "busy", property(lambda _self: True))
+    page.language.setCurrentIndex(page.language.findData("en"))
+    assert window.rebuilt is None and language() == "fr"
+    assert page.language.currentData() == "fr"
+    assert any("Rien n'a été modifié" in text for _title, text in dialogs.infos)

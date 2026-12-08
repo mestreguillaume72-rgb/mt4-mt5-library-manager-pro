@@ -999,6 +999,20 @@ class SettingsPage(Page):
         code = str(self.language.currentData())
         if code == current_language():
             return
+        if self.app.busy:  # une analyse ou une copie en cours n'est jamais interrompue
+            self.language.blockSignals(True)
+            self.language.setCurrentIndex(self.language.findData(current_language()))
+            self.language.blockSignals(False)
+            self.app.dialogs.info(
+                self.win,
+                tr("Langue"),
+                tr(
+                    "Une tâche est en cours (analyse, copie…) : changez de langue quand elle "
+                    "est terminée. Rien n'a été modifié."
+                ),
+            )
+            return
+        self.app.wait_loads()  # lectures en cours terminées avant de reconstruire
         SettingsService(self.conn, self.app.ctx.journal).set_language(code)
         set_language(code)
         self.win.rebuilt = _rebuild(self.win)

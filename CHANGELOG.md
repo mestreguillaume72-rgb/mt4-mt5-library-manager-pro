@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.6.2
+
+- **Changer de langue ne touche que la langue** : l'écran Analyse affiche le résumé de la
+  dernière analyse (avant : écran vide, comme si rien n'avait été analysé) ; les lectures en
+  cours finissent avant la reconstruction de la fenêtre. Le changement de langue est refusé
+  pendant une tâche (avant : il arrêtait l'analyse en cours, qui n'allait donc jamais jusqu'aux
+  doublons).
+- **Analyse inachevée signalée** : si l'analyse a été arrêtée avant la fin (fermeture,
+  annulation), le tableau de bord le dit clairement au lieu d'afficher des cases à zéro, et
+  « Tout analyser » reprend où elle en était.
+- **Doublons** : nouveau bouton « Calculer les doublons maintenant » (seulement cette étape,
+  avec les empreintes déjà lues) et explication quand ils ne sont pas encore calculés.
+- **Fermer pendant une tâche** : l'application demande d'abord confirmation.
+
 ## [2.6.1] — Contrôle complet de chaque bouton : corrections
 
 Un « robot testeur » a ouvert chaque écran et appuyé sur **chacun des 136 boutons**, dans

@@ -667,7 +667,11 @@ class DashboardPage(Page):
             tr("✓  {sources} dossier(s) ajouté(s)", sources=sources) if sources else tr("À faire"),
             tr("✓  {v} fichier(s) analysé(s)", v=fmt(stats.files))
             if analysed
-            else (tr("Prêt à lancer") if sources else tr("Ajoutez d'abord un dossier")),
+            else (
+                tr("⚠  Analyse inachevée : relancez « Tout analyser »")
+                if data["incomplete"]
+                else (tr("Prêt à lancer") if sources else tr("Ajoutez d'abord un dossier"))
+            ),
             tr("✓  Résultats consultés")
             if done[2]
             else (tr("Prêt") if analysed else tr("Après l'analyse")),
@@ -715,6 +719,8 @@ class DashboardPage(Page):
                     )
                     + self._placement_sentence(data["set_counts"], data["linked_counts"])
                 )
+            elif data["incomplete"]:
+                self.summary.setText(incomplete_text())
             else:
                 self.summary.setText(tr("Étape suivante : cliquez sur <b>« Tout analyser »</b>."))
         self._tick()
@@ -765,6 +771,15 @@ class DashboardPage(Page):
                 v5=fmt(linked["sans_outil"]),
             )
         return text
+
+
+def incomplete_text() -> str:
+    return tr(
+        "<b>L'analyse ne s'est pas terminée</b> (application fermée ou analyse annulée en "
+        "cours de route) : les doublons et une partie des résultats ne sont pas encore "
+        "calculés. Cliquez sur <b>« Tout analyser »</b> : elle reprend où elle en était, "
+        "sans tout relire, et laissez-la aller jusqu'à la fin."
+    )
 
 
 def _dashboard_data(conn: Any, ctx: Any) -> dict[str, Any]:
@@ -828,6 +843,9 @@ def _dashboard_data(conn: Any, ctx: Any) -> dict[str, Any]:
         "stats": stats,
         "sources": sources,
         "analysed": analysed,
+        # 2.6.2 : fichiers déjà inventoriés mais analyse jamais allée jusqu'aux doublons
+        # (fermeture de l'application ou annulation en cours de route).
+        "incomplete": analysed == 0 and stats.files > 0,
         "values": values,
         "stock": PriceService(conn, ctx.clock, ctx.journal).stock_value(),
         "set_counts": AssociationService(conn, ctx.clock, ctx.journal).placement_counts(),
@@ -1101,6 +1119,32 @@ class AnalysisPage(Page):
         if not self.app.busy:
             self.progress.setRange(0, 1)
             self.progress.setValue(0)
+            if not self.log.toPlainText():
+                self.show_last_analysis()
+
+    def show_last_analysis(self) -> None:
+        """Journal vide (application rouverte, langue changée) : rappel de la dernière
+        analyse, dans la langue actuelle. Les résultats, eux, sont toujours dans la base."""
+        row = self.conn.execute(
+            "SELECT max(finished_at) FROM job WHERE state = 'completed'"
+            " AND kind IN ('scan', 'hash', 'duplicates')"
+        ).fetchone()
+        if row is None or row[0] is None:
+            return
+        files = self.conn.execute(
+            "SELECT count(*) FROM file_record WHERE presence = 'present'"
+        ).fetchone()[0]
+        when = str(row[0])[:16].replace("T", " ")
+        self.log.setPlainText(
+            tr(
+                "Dernière analyse terminée le {when} (UTC) : {files} fichier(s). Les "
+                "résultats sont conservés : Tableau de bord, Robots et SET, Familles, "
+                "Doublons… Relancez l'analyse seulement si vos fichiers ont changé.",
+                when=when,
+                files=f"{int(files):,}".replace(",", " "),
+            )
+        )
+        self.current.setText(tr("Analyse terminée."))
 
     def reset_all(self) -> None:
         """Efface les résultats d'analyse (jamais les fichiers), puis propose de relancer."""

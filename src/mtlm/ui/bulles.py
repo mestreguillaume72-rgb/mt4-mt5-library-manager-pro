@@ -96,6 +96,9 @@ ACTION_TIPS: dict[str, str] = {
     "doublons.octets": "Compare octet par octet tous les fichiers du groupe pour être "
     "absolument sûr qu'ils sont identiques.",
     "doublons.actualiser": "Recharge la liste des doublons.",
+    "doublons.calculer": "Calcule seulement les doublons et les similarités avec les "
+    "empreintes déjà lues (utile après une analyse interrompue) ; rien n'est modifié dans "
+    "vos dossiers.",
     "doublons.corbeille_groupe": "Met à la Corbeille toutes les copies en trop du "
     "groupe choisi ; la référence reste. Chaque copie est revérifiée avant.",
     "doublons.corbeille_fichier": "Met à la Corbeille le fichier choisi du groupe, "

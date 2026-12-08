@@ -88,6 +88,9 @@ class Dialogs(Protocol):
 
 
 class QtDialogs:
+    #: Demander avant de fermer pendant une tâche (2.6.2) ; jamais en auto-diagnostic.
+    ask_before_close = True
+
     def choose_level(
         self,
         parent: QWidget,

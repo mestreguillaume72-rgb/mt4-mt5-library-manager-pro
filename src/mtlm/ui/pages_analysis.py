@@ -46,7 +46,7 @@ from mtlm.ui.base import (
     selected_value,
     selected_values,
 )
-from mtlm.ui.pages_main import Page, two_columns, with_count
+from mtlm.ui.pages_main import Page, incomplete_text, two_columns, with_count
 from mtlm.ui.window import UiApp
 
 DECISIONS = {"none": "non décidée", "accepted": "ACCEPTÉE", "rejected": "rejetée"}
@@ -1054,6 +1054,17 @@ class DuplicatesPage(Page):
         clean = QHBoxLayout()
         clean.addWidget(
             self.btn(
+                "calculer",
+                tr("Calculer les doublons maintenant"),
+                self.compute_now,
+                tr(
+                    "Recalcule seulement les doublons et les similarités à partir des "
+                    "empreintes déjà calculées (rapide, rien n'est modifié dans vos dossiers)."
+                ),
+            )
+        )
+        clean.addWidget(
+            self.btn(
                 "nettoyer_tout",
                 tr("Tout nettoyer : mettre à la Corbeille toutes les copies en trop"),
                 self.trash_all_surplus,
@@ -1513,29 +1524,59 @@ class DuplicatesPage(Page):
         similar_kind = self.kind.currentData()
         ctx = self.app.ctx
 
-        def compute(conn: Any) -> tuple[Any, Any, Any]:
+        def compute(conn: Any) -> tuple[Any, Any, Any, bool]:
             service = DuplicateService(conn, ctx.clock, ctx.journal)
+            computed = conn.execute(
+                "SELECT 1 FROM job WHERE kind = 'duplicates' AND state = 'completed' LIMIT 1"
+            ).fetchone()
             return (
                 service.totals(kind),
                 service.groups(limit=5000, kind=kind),
                 service.similar(similar_kind, limit=5000),
+                computed is not None,
             )
 
         self.groups.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
         self.app.load("doublons", compute, self._show)
 
-    def _show(self, found: tuple[Any, Any, Any]) -> None:
-        (count, extra, wasted), groups, similar = found
-        self.summary.setText(
-            tr(
-                "{groups} groupe(s) de fichiers identiques · {extra} copie(s) en trop · "
-                "{size} récupérables. Dans chaque groupe, le fichier RÉFÉRENCE est gardé ; "
-                "les autres sont des copies en trop.",
-                groups=count,
-                extra=extra,
-                size=human_size(wasted),
+    def compute_now(self) -> None:
+        """2.6.2 : seulement l'étape « Doublons et similarités » (après une analyse
+        interrompue, ou pour recalculer sans tout relancer)."""
+        from mtlm.app.pipeline import run_steps
+
+        def work(ctx: Any, control: Any, report: Any) -> list[tuple[str, str]]:
+            return run_steps(ctx, ["doublons"], control, report)
+
+        def done(results: list[tuple[str, str]]) -> None:
+            self.refresh()
+            self.app.dialogs.info(
+                self.win, tr("Doublons"), "\n".join(summary for _label, summary in results)
             )
-        )
+
+        self.app.run_task(tr("Doublons"), work, done)
+
+    def _show(self, found: tuple[Any, Any, Any, bool]) -> None:
+        (count, extra, wasted), groups, similar, computed = found
+        if not computed:
+            self.summary.setText(
+                incomplete_text()
+                + "<br>"
+                + tr(
+                    "Ou cliquez sur <b>« Calculer les doublons maintenant »</b> pour les "
+                    "calculer tout de suite avec les empreintes déjà lues."
+                )
+            )
+        else:
+            self.summary.setText(
+                tr(
+                    "{groups} groupe(s) de fichiers identiques · {extra} copie(s) en trop · "
+                    "{size} récupérables. Dans chaque groupe, le fichier RÉFÉRENCE est gardé ; "
+                    "les autres sont des copies en trop.",
+                    groups=count,
+                    extra=extra,
+                    size=human_size(wasted),
+                )
+            )
         fill_table(
             self.groups,
             [

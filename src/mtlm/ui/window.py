@@ -351,6 +351,23 @@ class MainWindow(QMainWindow):
             self._shown[str(getattr(page, "key", ""))] = database_version(self.app.ctx.conn)
 
     def closeEvent(self, event: Any) -> None:
+        # 2.6.2 : fermer pendant l'analyse l'arrête avant les doublons ; on prévient d'abord.
+        if (
+            self.app.busy
+            and getattr(self.app.dialogs, "ask_before_close", False)
+            and not self.app.dialogs.confirm(
+                self,
+                tr("Tâche en cours"),
+                tr(
+                    "Une tâche est en cours (analyse, copie…). Si vous fermez maintenant, elle "
+                    "s'arrête : les doublons et la suite des résultats ne seront pas calculés "
+                    "(au prochain « Tout analyser », elle reprendra où elle en était).\n\n"
+                    "Fermer quand même ?"
+                ),
+            )
+        ):
+            event.ignore()
+            return
         if self.app.busy and self.app.control is not None:
             self.app.control.cancel()
             self.app.wait(30_000)
