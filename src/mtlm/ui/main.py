@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from mtlm import APP_NAME, __version__
 from mtlm.app.context import migration_pending, open_app, prepare_database
+from mtlm.app.pipeline import STEPS
 from mtlm.core.clock import Clock
 from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import tr, tr_text
@@ -211,7 +212,12 @@ def autotest(source: Path, report: Path | None = None) -> int:
     if problem is not None:
         dialogs.errors.append(problem)
     log += "\n" + tr("Calcul parallèle : {count} processus", count=process_count())
-    ok = len(pages) == len(PAGES) and files > 0 and not dialogs.errors and log.count("✔") == 8
+    ok = (
+        len(pages) == len(PAGES)
+        and files > 0
+        and not dialogs.errors
+        and log.count("✔") == len(STEPS)
+    )
     lines = [
         tr(
             "Auto-diagnostic : {v} — {v2} écran(s), {files} fichier(s) analysé(s) dans {source}",

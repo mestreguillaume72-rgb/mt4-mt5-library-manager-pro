@@ -136,3 +136,15 @@ def test_onglets_dossiers_en_trop_vides_et_risques(
     click(window, qtbot, "doublons.corbeille_vides")
     wait_idle(window, qtbot)
     assert not (lib / "Vide").exists()
+
+
+def test_auto_diagnostic_reussi_avec_toutes_les_etapes(tmp_path: Path) -> None:
+    """L'auto-diagnostic du .app (CI macOS) compte toutes les étapes de l'analyse : il
+    échouait en 2.7.0 quand une étape a été ajoutée."""
+    from mtlm.ui.main import autotest
+
+    lib = tmp_path / "lib"
+    build_library(lib)
+    report = tmp_path / "rapport.txt"
+    assert autotest(lib, report) == 0
+    assert report.exists()
