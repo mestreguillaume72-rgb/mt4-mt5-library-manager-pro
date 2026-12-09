@@ -205,6 +205,8 @@ for _name in (
     "sources_mq.tout_sources",
     "doublons.tout_dossiers_en_trop",
     "doublons.tout_dossiers_vides",
+    "doublons.tout_dossiers_doubles",
+    "doublons.tout_similaires",
 ):
     ACTION_TIPS[_name] = _TOUT
     ACTION_TIPS[_name.replace(".tout_", ".aucun_")] = _AUCUN
@@ -231,6 +233,9 @@ ACTION_TIPS.update(
         "doublons.corbeille_en_trop": "Met les dossiers en trop choisis à la Corbeille, "
         "après confirmation. Chaque fichier est revérifié : une copie identique reste "
         "ailleurs.",
+        "tableau.dossiers_vides": "Ouvre la recherche des dossiers vides (écran Doublons) : "
+        "vous choisissez ensuite ceux à mettre à la Corbeille. L'onglet voisin « Dossiers en "
+        "trop » liste les dossiers dont tout le contenu existe déjà ailleurs.",
         "doublons.chercher_vides": "Cherche les dossiers où il n'y a rien (lecture seule de "
         "la liste des dossiers).",
         "doublons.corbeille_vides": "Met les dossiers vides choisis à la Corbeille, après "

@@ -141,3 +141,35 @@ def test_doublons_toujours_un_exemplaire_garde(tmp_path: Path, ctx: AppContext) 
         "exemplaire unique : aucune copie identique n'est conservée"
     ]
     assert sum(1 for p in lib.rglob("Gold.ex4")) == 1
+
+
+def test_modeles_tpl_doublons_et_relies_aux_outils(tmp_path: Path, ctx: AppContext) -> None:
+    """Les .tpl sont lus partout : doublons exacts, et reliés au robot et aux indicateurs
+    qu'ils chargent (ex4 comme mq4)."""
+    from mtlm.app.companions import CompanionService
+    from tests.integration.test_dependencies import build
+
+    lib = tmp_path / "lib"
+    build(lib)
+    copy = lib / "Copies" / "gold setup.tpl"
+    copy.parent.mkdir()
+    copy.write_bytes((lib / "Telechargements" / "gold setup.tpl").read_bytes())
+    analyse(ctx, lib)
+    CompanionService(ctx.conn, ctx.clock, ctx.journal).rebuild()
+    DuplicateService(ctx.conn, ctx.clock, ctx.journal).compute()
+    grouped = {
+        str(r[0])
+        for r in ctx.conn.execute(
+            "SELECT f.rel_path FROM duplicate_member m JOIN file_record f ON f.id = m.file_id"
+        )
+    }
+    assert {"Copies/gold setup.tpl", "Telechargements/gold setup.tpl"} <= grouped
+    tools = {
+        str(r[0]).rpartition("/")[2]
+        for r in ctx.conn.execute(
+            "SELECT t.rel_path FROM companion_link l JOIN file_record c"
+            " ON c.id = l.companion_file_id JOIN file_record t ON t.id = l.tool_file_id"
+            " WHERE c.rel_path = 'Copies/gold setup.tpl'"
+        )
+    }
+    assert {"Gold Robot.mq4", "SuperTrend.mq4", "SuperTrend.ex4"} <= tools

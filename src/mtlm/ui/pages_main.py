@@ -566,7 +566,14 @@ class DashboardPage(Page):
         ):
             self.values[key] = QLabel("—")
         self.layout_.addStretch(1)
-        self.button_row(self.btn("actualiser", tr("Actualiser"), self.refresh, role="ghost"))
+        self.button_row(
+            self.btn(
+                "dossiers_vides",
+                tr("🧹  Dossiers vides et dossiers en trop"),
+                self.open_folder_cleanup,
+            ),
+            self.btn("actualiser", tr("Actualiser"), self.refresh, role="ghost"),
+        )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(400)
@@ -579,6 +586,12 @@ class DashboardPage(Page):
     def analyse_all(self) -> None:
         self.win.pages["analyse"].start_all()
         self._tick()
+
+    def open_folder_cleanup(self) -> None:
+        """2.7.1 : accès direct à la recherche des dossiers vides (écran Doublons)."""
+        self.win.navigate("doublons")
+        page: Any = self.win.pages["doublons"]
+        page.show_tab(page.TAB_EMPTY)
 
     def open_results(self) -> None:
         self.win.navigate("sets")

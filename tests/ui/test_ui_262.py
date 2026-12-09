@@ -148,3 +148,33 @@ def test_auto_diagnostic_reussi_avec_toutes_les_etapes(tmp_path: Path) -> None:
     report = tmp_path / "rapport.txt"
     assert autotest(lib, report) == 0
     assert report.exists()
+
+
+def test_bouton_dossiers_vides_et_selection_partout(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    """2.7.1 : accès direct aux dossiers vides depuis le tableau de bord (recherche
+    automatique), « Tout sélectionner » dans Dossiers en double et Similaires."""
+    lib = tmp_path / "lib"
+    build_library(lib)
+    (lib / "Vide").mkdir()
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    click(window, qtbot, "tableau.analyser")
+    wait_idle(window, qtbot)
+    click(window, qtbot, "tableau.dossiers_vides")
+    wait_idle(window, qtbot)
+    page: Any = window.pages["doublons"]
+    assert window.current_key() == "doublons"
+    assert page.tabs.currentIndex() == page.TAB_EMPTY
+    assert [f.rel_dir for f in page.empty_results] == ["Vide"]  # cherché tout seul
+    page.show_tab(page.TAB_REDUNDANT)
+    wait_idle(window, qtbot)
+    assert page.redundant_summary.text() != "Pas encore cherché."
+    for action in ("doublons.tout_dossiers_doubles", "doublons.aucun_dossiers_doubles"):
+        click(window, qtbot, action)
+    page.similar.setRowCount(2)
+    click(window, qtbot, "doublons.tout_similaires")
+    assert len(page.similar.selectionModel().selectedRows()) == 2
+    click(window, qtbot, "doublons.aucun_similaires")
+    assert page.similar.selectionModel().selectedRows() == []

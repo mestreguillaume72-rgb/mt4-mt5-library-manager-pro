@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.1
+
+- **Dossiers vides plus faciles à trouver** : bouton « 🧹 Dossiers vides et dossiers en trop »
+  sur le tableau de bord ; les onglets « Dossiers vides » et « Dossiers en trop » (écran
+  Doublons) se cherchent tout seuls à la première ouverture (lecture seule).
+- **Tout sélectionner / Tout désélectionner** ajoutés dans « Dossiers en double » et
+  « Similaires » (sélection multiple dans Similaires).
+- Modèles .tpl : test ajouté (doublons détectés, reliés au robot et aux indicateurs qu'ils
+  chargent, .mq4 comme .ex4).
+
 ## 2.7.0
 
 - **Fichiers à risque** : recherchés automatiquement à la fin de « Tout analyser » (nouvelle

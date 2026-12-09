@@ -626,6 +626,7 @@
  "Ouvre la famille (versions, copies, SET, fichiers liés) de ce fichier.",
  "Ouvre la fiche complète du fichier choisi.",
  "Ouvre la quarantaine pour mettre de côté les copies en trop.",
+ "Ouvre la recherche des dossiers vides (écran Doublons) : vous choisissez ensuite ceux à mettre à la Corbeille. L'onglet voisin « Dossiers en trop » liste les dossiers dont tout le contenu existe déjà ailleurs.",
  "Ouvre les SET associés à ce robot, ou les robots de ce SET.",
  "Ouvre les associations robot ↔ SET qui attendent votre avis.",
  "Ouvre les associations robot ↔ SET.",
@@ -801,6 +802,7 @@
  "SET relié (validé par vous)",
  "SET relié à {v} (association acceptée).",
  "SET similaire",
+ "SET similaires",
  "SET à comparer",
  "SETs",
  "SHA-256 : {v}",
@@ -1460,5 +1462,6 @@
  "🤖  Robots, indicateurs, scripts",
  "🤖 Robots MQ4 / MQ5",
  "🧬  Familles de robots",
+ "🧹  Dossiers vides et dossiers en trop",
  "🧾  Fichiers SET"
 ]

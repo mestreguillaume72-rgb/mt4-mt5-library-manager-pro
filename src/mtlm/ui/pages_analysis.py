@@ -1121,19 +1121,27 @@ class DuplicatesPage(Page):
             (tr("Toutes les similarités"), None),
             (tr("Équivalents normalisés"), "text_normalized_equal"),
             (tr("Sources similaires"), "text_similar"),
-            ("SET similaires", "set_similar"),
+            (tr("SET similaires"), "set_similar"),
         ):
             self.kind.addItem(label, value)
         self.kind.currentIndexChanged.connect(lambda _i: self.refresh())
         self.similar = make_table(
             [tr("Score"), tr("Type"), tr("Fichier A"), tr("Fichier B"), tr("Méthode")],
             badge_columns=(1,),
+            multi=True,
             noun="paire",
         )
         similar_layout.addWidget(self.kind)
         similar_layout.addWidget(self.similar, 1)
+        similar_buttons = QHBoxLayout()
+        for button in self.select_buttons("similaires", self.similar):
+            similar_buttons.addWidget(button)
+        similar_buttons.addStretch(1)
+        similar_layout.addLayout(similar_buttons)
         tabs.addTab(similar, tr("Similaires"))
         self.layout_.addWidget(tabs, 1)
+        self.tabs = tabs
+        tabs.currentChanged.connect(self._tab_opened)
         self.button_row(
             self.btn("reference", tr("Conserver ce fichier comme référence"), self.set_reference),
             self.btn("octets", tr("Vérifier octet par octet"), self.verify_bytes),
@@ -1204,6 +1212,7 @@ class DuplicatesPage(Page):
         layout.addWidget(self.folder_copies, 1)
         row = FlowLayout()
         for button in (
+            *self.select_buttons("dossiers_doubles", self.folder_groups),
             self.btn("garder_dossier", tr("Garder ce dossier"), self.keep_folder),
             self.btn(
                 "corbeille_dossiers",
@@ -1220,6 +1229,22 @@ class DuplicatesPage(Page):
         layout.addLayout(row)
         self.folder_results: list[FolderGroup] = []
         return tab
+
+    #: Onglets de l'écran (2.7.1).
+    TAB_REDUNDANT, TAB_EMPTY = 2, 3
+
+    def show_tab(self, index: int) -> None:
+        self.tabs.setCurrentIndex(index)
+
+    def _tab_opened(self, index: int) -> None:
+        """2.7.1 : « Dossiers en trop » et « Dossiers vides » se cherchent tout seuls à la
+        première ouverture (lecture seule ; rien n'est déplacé sans votre confirmation)."""
+        if self.app.busy:
+            return
+        if index == self.TAB_REDUNDANT and not self._redundant_searched:
+            self.find_redundant()
+        elif index == self.TAB_EMPTY and not self._empty_searched:
+            self.find_empty()
 
     # ---- dossiers en trop (2.7.0) ----------------------------------------------------------
     def _redundant_tab(self) -> QWidget:
@@ -1275,6 +1300,7 @@ class DuplicatesPage(Page):
             row.addWidget(button)
         layout.addLayout(row)
         self.redundant_results: list[RedundantFolder] = []
+        self._redundant_searched = False
         return tab
 
     def find_redundant(self) -> None:
@@ -1284,6 +1310,7 @@ class DuplicatesPage(Page):
 
         def done(found: Any) -> None:
             self.redundant_results = list(found)
+            self._redundant_searched = True
             self.show_redundant()
 
         self.redundant_summary.setText(tr("Recherche en cours…"))
@@ -1423,6 +1450,7 @@ class DuplicatesPage(Page):
             row.addWidget(button)
         layout.addLayout(row)
         self.empty_results: list[EmptyFolder] = []
+        self._empty_searched = False
         return tab
 
     def find_empty(self) -> None:
@@ -1432,6 +1460,7 @@ class DuplicatesPage(Page):
 
         def done(found: Any) -> None:
             self.empty_results = list(found)
+            self._empty_searched = True
             self.show_empty()
 
         self.empty_summary.setText(tr("Recherche en cours…"))

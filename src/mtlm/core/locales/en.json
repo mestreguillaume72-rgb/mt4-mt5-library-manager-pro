@@ -629,6 +629,7 @@
  "Ouvre la famille (versions, copies, SET, fichiers liés) de ce fichier.": "Opens this file's family (versions, copies, SET files, linked files).",
  "Ouvre la fiche complète du fichier choisi.": "Opens the full details of the chosen file.",
  "Ouvre la quarantaine pour mettre de côté les copies en trop.": "Opens the quarantine to set aside extra copies.",
+ "Ouvre la recherche des dossiers vides (écran Doublons) : vous choisissez ensuite ceux à mettre à la Corbeille. L'onglet voisin « Dossiers en trop » liste les dossiers dont tout le contenu existe déjà ailleurs.": "Opens the search for empty folders (Duplicates screen): you then choose which ones go to the Trash. The next tab, “Surplus folders”, lists folders whose whole content already exists elsewhere.",
  "Ouvre les SET associés à ce robot, ou les robots de ce SET.": "Opens the SET files matched with this robot, or the robots of this SET file.",
  "Ouvre les associations robot ↔ SET qui attendent votre avis.": "Opens the robot ↔ SET matches waiting for your review.",
  "Ouvre les associations robot ↔ SET.": "Opens the robot ↔ SET matches.",
@@ -804,6 +805,7 @@
  "SET relié (validé par vous)": "SET linked (confirmed by you)",
  "SET relié à {v} (association acceptée).": "SET linked to {v} (association accepted).",
  "SET similaire": "similar SET",
+ "SET similaires": "Similar SET files",
  "SET à comparer": "SET to compare",
  "SETs": "SETs",
  "SHA-256 : {v}": "SHA-256: {v}",
@@ -1468,5 +1470,6 @@
  "🤖  Robots, indicateurs, scripts": "🤖  Robots, indicators, scripts",
  "🤖 Robots MQ4 / MQ5": "🤖 MQ4 / MQ5 robots",
  "🧬  Familles de robots": "🧬  Robot families",
+ "🧹  Dossiers vides et dossiers en trop": "🧹  Empty and surplus folders",
  "🧾  Fichiers SET": "🧾  SET files"
 }
