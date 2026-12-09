@@ -17,7 +17,7 @@ from mtlm.app.families import FamilyRow, FamilyService
 from mtlm.app.sql import IDS, id_list
 from mtlm.core.i18n import tr
 from mtlm.ui.base import fill_table, make_table, selected_values
-from mtlm.ui.pages_main import Page
+from mtlm.ui.pages_main import Page, incomplete_text
 from mtlm.ui.window import UiApp
 
 
@@ -105,6 +105,11 @@ class IsolatedToolsPage(Page):
                 "isoler_tout", tr("Isoler tous les {plural}…", plural=self.plural), self.isolate_all
             ),
             self.btn("actualiser", tr("Actualiser"), self.refresh),
+            self.btn(
+                "calculer",
+                tr("Calculer les {plural} maintenant", plural=self.plural),
+                self.compute_now,
+            ),
         )
 
     def _rows(self) -> list[FamilyRow]:
@@ -119,15 +124,41 @@ class IsolatedToolsPage(Page):
         ctx = self.app.ctx
         tool_type = self.tool_type
 
-        def compute(conn: Any) -> list[FamilyRow]:
-            return FamilyService(conn, ctx.clock, ctx.journal).find(
+        def compute(conn: Any) -> tuple[list[FamilyRow], int, int]:
+            rows = FamilyService(conn, ctx.clock, ctx.journal).find(
                 text=text, tool_type=tool_type, limit=20000
             )
+            families = int(conn.execute("SELECT COUNT(*) FROM file_family").fetchone()[0])
+            # 2.7.2 : compilés dont ni le dossier ni le nom ne disent le type.
+            unknown = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM file_record f JOIN file_analysis a ON a.file_id = f.id"
+                    " WHERE f.presence = 'present' AND f.ext IN ('ex4', 'ex5')"
+                    " AND a.detected_type = 'unknown'"
+                ).fetchone()[0]
+            )
+            return rows, families, unknown
 
         self.tools.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
         self.app.load(self.key, compute, self._show)
 
-    def _show(self, rows: list[FamilyRow]) -> None:
+    def compute_now(self) -> None:
+        """2.7.2 : reconnaissance (reprise) puis familles, sans tout relancer."""
+        from mtlm.app.pipeline import run_steps
+
+        def work(ctx: Any, control: Any, report: Any) -> list[tuple[str, str]]:
+            return run_steps(ctx, ["reconnaissance", "familles"], control, report)
+
+        def done(results: list[tuple[str, str]]) -> None:
+            self.refresh()
+            self.app.dialogs.info(
+                self.win, tr(self.title), "\n".join(summary for _label, summary in results)
+            )
+
+        self.app.run_task(tr(self.title), work, done)
+
+    def _show(self, found: tuple[list[FamilyRow], int, int]) -> None:
+        rows, families, unknown = found
         fill_table(
             self.tools,
             [
@@ -145,22 +176,40 @@ class IsolatedToolsPage(Page):
                 for r in rows
             ],
         )
-        self.summary.setText(
-            tr(
-                "{v} {plural} différents. Une ligne = un {singular} avec TOUS ses fichiers : "
-                "{v2} fichiers en tout, dont {v3} copies identiques (doublons exacts, même sous "
-                "un autre nom), {v4} versions différentes, {v5} compilés EX4/EX5 et {v6} SET. "
-                "C'est pourquoi il y a beaucoup moins de lignes que de fichiers.",
-                v=f"{len(rows):,}".replace(",", " "),
-                plural=self.plural,
-                singular=self.singular,
-                v2=f"{sum(r.members for r in rows):,}".replace(",", " "),
-                v3=f"{sum(r.copies for r in rows):,}".replace(",", " "),
-                v4=f"{sum(r.versions for r in rows):,}".replace(",", " "),
-                v5=f"{sum(r.compiled for r in rows):,}".replace(",", " "),
-                v6=f"{sum(r.sets for r in rows):,}".replace(",", " "),
+        if not families:
+            self.summary.setText(
+                incomplete_text()
+                + "<br>"
+                + tr(
+                    "Ou cliquez sur <b>« Calculer les {plural} maintenant »</b> pour les "
+                    "trouver tout de suite avec ce qui a déjà été lu.",
+                    plural=self.plural,
+                )
             )
+            return
+        text = tr(
+            "{v} {plural} différents. Une ligne = un {singular} avec TOUS ses fichiers : "
+            "{v2} fichiers en tout, dont {v3} copies identiques (doublons exacts, même sous "
+            "un autre nom), {v4} versions différentes, {v5} compilés EX4/EX5 et {v6} SET. "
+            "C'est pourquoi il y a beaucoup moins de lignes que de fichiers.",
+            v=f"{len(rows):,}".replace(",", " "),
+            plural=self.plural,
+            singular=self.singular,
+            v2=f"{sum(r.members for r in rows):,}".replace(",", " "),
+            v3=f"{sum(r.copies for r in rows):,}".replace(",", " "),
+            v4=f"{sum(r.versions for r in rows):,}".replace(",", " "),
+            v5=f"{sum(r.compiled for r in rows):,}".replace(",", " "),
+            v6=f"{sum(r.sets for r in rows):,}".replace(",", " "),
         )
+        if unknown:
+            text += "<br>" + tr(
+                "⚠ {v} fichier(s) compilé(s) EX4/EX5 de type inconnu : ni leur dossier "
+                "(Experts, Indicators, Robots, Indicateurs…), ni leur nom, ni une source "
+                "MQ4/MQ5 à côté ne disent si c'est un robot ou un indicateur. Ils sont dans "
+                "l'écran <b>Familles</b>.",
+                v=f"{unknown:,}".replace(",", " "),
+            )
+        self.summary.setText(text)
 
     def _chosen(self) -> list[int]:
         return [int(v) for v in selected_values(self.tools)]

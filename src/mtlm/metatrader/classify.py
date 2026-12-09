@@ -11,6 +11,7 @@ concordants, ex. dossier ou source appariée), ``possible`` (indice isolé ou co
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from mtlm.metatrader.mql import MqlSource
 
@@ -21,6 +22,43 @@ FOLDER_TYPES = {
     "libraries": "library",
     "include": "include",
     "services": "service",
+}
+#: 2.7.2 : mots courants des dossiers rangés à la main (« Robots », « Mes EA »,
+#: « Indicateurs Forex »…). Un mot entier suffit ; indice plus faible qu'un vrai dossier
+#: MetaTrader (certitude « possible » pour un compilé).
+FOLDER_WORDS = {
+    "robot": "ea",
+    "robots": "ea",
+    "ea": "ea",
+    "eas": "ea",
+    "expert": "ea",
+    "experts": "ea",
+    "expertadvisor": "ea",
+    "expertadvisors": "ea",
+    "bot": "ea",
+    "bots": "ea",
+    "indicateur": "indicator",
+    "indicateurs": "indicator",
+    "indicator": "indicator",
+    "indicators": "indicator",
+    "indicador": "indicator",
+    "indicadores": "indicator",
+    "indicatori": "indicator",
+    "indi": "indicator",
+    "indis": "indicator",
+    "script": "script",
+    "scripts": "script",
+}
+#: Mots d'un nom de fichier compilé qui trahissent son type (« Super_EA.ex4 »).
+NAME_WORDS = {
+    "ea": "ea",
+    "robot": "ea",
+    "expert": "ea",
+    "bot": "ea",
+    "indicator": "indicator",
+    "indicateur": "indicator",
+    "indicador": "indicator",
+    "script": "script",
 }
 RESOURCE_EXTS = {
     "csv",
@@ -61,6 +99,31 @@ class Classification:
     certainty: str = "unknown"
     basis: list[str] = field(default_factory=list)
     limits: str | None = None
+
+
+def _words(name: str) -> list[str]:
+    cleaned = "".join(c if c.isalnum() else " " for c in name.lower())
+    words = cleaned.split()
+    # « Expert Advisors » s'écrit souvent en deux mots.
+    return words + [a + b for a, b in pairwise(words)]
+
+
+def loose_folder_type(rel_path: str) -> str | None:
+    """2.7.2 : type suggéré par un dossier nommé à la main (le plus proche du fichier)."""
+    for part in reversed(rel_path.replace("\\", "/").split("/")[:-1]):
+        for word in _words(part):
+            if word in FOLDER_WORDS:
+                return FOLDER_WORDS[word]
+    return None
+
+
+def name_type(rel_path: str) -> str | None:
+    """2.7.2 : type suggéré par un mot du nom de fichier (« Super_EA.ex4 »)."""
+    stem = rel_path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    for word in _words(stem):
+        if word in NAME_WORDS:
+            return NAME_WORDS[word]
+    return None
 
 
 def folder_hints(rel_path: str) -> tuple[str | None, str | None]:
@@ -171,6 +234,14 @@ def classify(
             result.detected_type = folder_type
             result.certainty = "probable"
             result.basis.append(f"dossier « {folder_type} »")
+        elif loose := loose_folder_type(rel_path):
+            result.detected_type = loose
+            result.certainty = "possible"
+            result.basis.append(f"nom du dossier (« {loose} ») — indice faible, non vérifié")
+        elif named := name_type(rel_path):
+            result.detected_type = named
+            result.certainty = "possible"
+            result.basis.append(f"nom du fichier (« {named} ») — indice faible, non vérifié")
         else:
             result.certainty = "unknown"
             result.basis.append("aucun dossier ni source appariée : type inconnu")

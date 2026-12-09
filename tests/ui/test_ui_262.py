@@ -178,3 +178,37 @@ def test_bouton_dossiers_vides_et_selection_partout(
     assert len(page.similar.selectionModel().selectedRows()) == 2
     click(window, qtbot, "doublons.aucun_similaires")
     assert page.similar.selectionModel().selectedRows() == []
+
+
+def test_robots_isoles_vides_expliques_puis_calcules(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    """2.7.2 : « Robots isolés » vide après une analyse interrompue avant les familles :
+    explication + bouton « Calculer les robots maintenant ». Un EX4 rangé à la main dans
+    « Mes Robots » est reconnu comme robot."""
+    lib = tmp_path / "lib"
+    build_library(lib)
+    robot = lib / "Mes Robots" / "Gold Scalper"
+    robot.mkdir(parents=True)
+    (robot / "Gold.ex4").write_bytes(b"\x00compiled-gold" * 40)
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    page: Any = window.pages["analyse"]
+    for key, check in page.checks.items():
+        check.setChecked(key not in ("familles", "doublons", "risques"))
+    page.start_selected()
+    wait_idle(window, qtbot)
+    for key in ("robots_isoles", "indicateurs_isoles"):
+        window.navigate(key)
+        qtbot.waitUntil(lambda: not window.app.loading(), timeout=60_000)  # type: ignore[attr-defined]
+        iso: Any = window.pages[key]
+        assert iso.tools.rowCount() == 0
+        assert "ne s'est pas terminée" in iso.summary.text()
+    window.navigate("robots_isoles")
+    click(window, qtbot, "robots_isoles.calculer")
+    wait_idle(window, qtbot)
+    qtbot.waitUntil(lambda: not window.app.loading(), timeout=60_000)  # type: ignore[attr-defined]
+    iso = window.pages["robots_isoles"]
+    names = {iso.tools.item(r, 1).text() for r in range(iso.tools.rowCount())}
+    assert {"Scalper", "Gold"} <= names, names
+    assert "ne s'est pas terminée" not in iso.summary.text()

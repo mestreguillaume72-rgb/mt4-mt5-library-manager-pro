@@ -64,6 +64,31 @@ def test_binaire_compile_opaque() -> None:
     assert (nothing.detected_type, nothing.certainty) == ("unknown", "unknown")
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("Mes Robots/Gold Scalper v2/Gold.ex4", "ea"),
+        ("Telechargements/EA Forex 2020/x.ex4", "ea"),
+        ("Expert Advisors/x.ex5", "ea"),
+        ("Indicateurs Forex/Trend/x.ex4", "indicator"),
+        ("Indicadores/x.ex5", "indicator"),
+        ("Robots/Avec indis/Indicators perso/x.ex4", "indicator"),  # le plus proche gagne
+        ("Vrac/Super_EA.ex4", "ea"),
+        ("Vrac/Trend-Indicator v3.ex4", "indicator"),
+        ("Vrac/Idea.ex4", "unknown"),  # « ea » doit être un mot entier
+        ("Ideas/x.ex4", "unknown"),
+    ],
+)
+def test_compile_range_a_la_main(path: str, expected: str) -> None:
+    """2.7.2 : des EX4/EX5 rangés hors des dossiers MetaTrader restent reconnus (indice
+    faible, certitude « possible »)."""
+    result = classify(ext="ex4", rel_path=path, signature="binary", misleading=False)
+    assert result.detected_type == expected
+    if expected != "unknown":
+        assert result.certainty == "possible"
+        assert any("indice faible" in b for b in result.basis)
+
+
 def test_extension_trompeuse() -> None:
     fake_source = classify(
         ext="mq4", rel_path="MQL4/Experts/x.mq4", signature="pe", misleading=True

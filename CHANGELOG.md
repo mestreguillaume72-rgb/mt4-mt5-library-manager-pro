@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.2
+
+- « Robots isolés » et « Indicateurs isolés » vides : si l'analyse s'est arrêtée avant l'étape « Familles », l'écran l'explique et propose « Calculer les robots / indicateurs maintenant » (reconnaissance + familles, sans tout relancer).
+- EX4/EX5 rangés à la main (« Mes Robots », « EA Forex », « Indicateurs », « Expert Advisors », nom « Super_EA »…) désormais reconnus comme robot ou indicateur (indice faible, certitude « possible ») ; moteur 1.7.0 : la prochaine analyse les reclasse.
+- Le nombre d'EX4/EX5 restés de type inconnu est indiqué sur ces écrans.
+
 ## 2.7.1
 
 - **Dossiers vides plus faciles à trouver** : bouton « 🧹 Dossiers vides et dossiers en trop »

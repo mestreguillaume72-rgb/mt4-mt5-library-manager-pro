@@ -378,6 +378,9 @@ for _page, _one, _many in (
             f"{_page}.isoler_tout": f"Comme « Isoler les {_many} choisis », pour tous les "
             f"{_many} reconnus.",
             f"{_page}.actualiser": f"Recharge la liste des {_many}.",
+            f"{_page}.calculer": f"Reconnaît les fichiers pas encore lus puis regroupe les "
+            f"{_many} (étapes « Reconnaissance » et « Familles »), sans relancer toute "
+            "l'analyse. Utile si l'analyse a été interrompue et que la liste est vide.",
         }
     )
     WIDGET_TIPS.update(
