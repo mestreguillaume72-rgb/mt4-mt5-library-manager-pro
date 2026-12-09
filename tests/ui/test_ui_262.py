@@ -212,3 +212,35 @@ def test_robots_isoles_vides_expliques_puis_calcules(
     names = {iso.tools.item(r, 1).text() for r in range(iso.tools.rowCount())}
     assert {"Scalper", "Gold"} <= names, names
     assert "ne s'est pas terminée" not in iso.summary.text()
+
+
+def test_archives_en_double_onglet(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    """2.7.3 : onglet « Archives en double » (cherché tout seul à l'ouverture), sélection et
+    Corbeille ; l'archive la plus complète reste."""
+    from tests.integration.test_archives_doubles import _library
+    from tests.integration.test_trash import FakeTrash
+
+    lib = tmp_path / "lib"
+    _library(lib)
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    click(window, qtbot, "tableau.analyser")
+    wait_idle(window, qtbot)
+    window.app.ctx.trash = FakeTrash(tmp_path / "Corbeille")
+    window.navigate("archives")
+    page: Any = window.pages["archives"]
+    page.show_tab(page.TAB_DUPS)
+    wait_idle(window, qtbot)
+    assert page.dup_table.rowCount() == 3
+    assert "3 archive(s) en trop" in page.dup_summary.text()
+    page.dup_kind.setCurrentIndex(page.dup_kind.findData("incluse"))
+    assert page.dup_table.rowCount() == 1
+    page.dup_kind.setCurrentIndex(0)
+    click(window, qtbot, "archives.tout_archives_doubles")
+    dialogs.confirm_answer = True
+    click(window, qtbot, "archives.corbeille_doubles")
+    wait_idle(window, qtbot)
+    assert sorted(p.name for p in lib.rglob("*.zip")) == ["Autre.zip", "Tout.zip"]
+    assert page.dup_table.rowCount() == 0

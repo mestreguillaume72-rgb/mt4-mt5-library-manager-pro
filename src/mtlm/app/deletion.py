@@ -348,6 +348,14 @@ class DeletionService:
             )
         return result
 
+    def verified_path(self, file_id: int) -> bytes | None:
+        """2.7.3 : chemin d'un fichier présent et **inchangé** depuis l'analyse (empreinte
+        relue maintenant), sinon None. Sert à vérifier une copie gardée avant une Corbeille."""
+        item = self._file(file_id)
+        if item is None or not self._unchanged(item):
+            return None
+        return item.path
+
     def trash_verified(
         self, file_id: int, origin: str, keeper_kind: str, keeper_path: bytes
     ) -> bool:

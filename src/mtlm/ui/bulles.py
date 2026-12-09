@@ -312,6 +312,17 @@ WIDGET_TIPS.update(
 
 ACTION_TIPS["archives.tout_archives"] = _CLIC + "Ce bouton les sélectionne toutes."
 ACTION_TIPS["archives.aucun_archives"] = _AUCUN
+ACTION_TIPS["archives.tout_archives_doubles"] = _CLIC + "Ce bouton les sélectionne toutes."
+ACTION_TIPS["archives.aucun_archives_doubles"] = _AUCUN
+ACTION_TIPS["archives.chercher_doubles"] = (
+    "Cherche les archives en double : identiques (même empreinte), même contenu (archive "
+    "refaite ou renommée avec les mêmes fichiers dedans) et contenues dans une archive plus "
+    "grande. Lecture seule : rien n'est décompressé ni déplacé."
+)
+ACTION_TIPS["archives.corbeille_doubles"] = (
+    "Met à la Corbeille (récupérable) les archives en trop cliquées. L'archive gardée de "
+    "chaque groupe reste en place et est relue juste avant ; si elle a changé, rien ne part."
+)
 ACTION_TIPS.update(
     {
         "archives.decompresser": "Décompresse les archives cliquées dans la liste, chacune dans "

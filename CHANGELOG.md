@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.3
+
+- Écran Archives : nouvel onglet « Archives en double », cherché tout seul à l'ouverture. Trois cas distincts : identiques (même empreinte SHA-256), même contenu (archive refaite ou renommée, mêmes fichiers dedans) et contenue dans une archive plus grande.
+- Une archive est gardée dans chaque groupe ; Corbeille des autres seulement après relecture de l'archive gardée (identiques : comparaison octet par octet). Tout sélectionner / désélectionner, filtre par cas.
+
 ## 2.7.2
 
 - « Robots isolés » et « Indicateurs isolés » vides : si l'analyse s'est arrêtée avant l'étape « Familles », l'écran l'explique et propose « Calculer les robots / indicateurs maintenant » (reconnaissance + familles, sans tout relancer).

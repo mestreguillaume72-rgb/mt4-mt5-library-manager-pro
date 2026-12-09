@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mtlm.app.archive_dups import KIND_LABELS as ARCHIVE_DUP_LABELS
+from mtlm.app.archive_dups import ArchiveDupGroup, ArchiveDuplicateService
 from mtlm.app.archives import ArchiveService
 from mtlm.app.companions import DEPENDENCY_LABELS, KIND_LABELS, CompanionService
 from mtlm.app.companions import PLACEMENT_LABELS as LINK_PLACEMENTS
@@ -2011,6 +2013,9 @@ class ArchivesPage(Page):
             ),
             "banner",
         )
+        self.tabs = QTabWidget()
+        main = QWidget()
+        main_layout = QVBoxLayout(main)
         filters = QHBoxLayout()
         self.archive_filter = QComboBox()
         self.archive_filter.setAccessibleName(tr("Archives affichées"))
@@ -2026,7 +2031,7 @@ class ArchivesPage(Page):
         filters.addWidget(self.archive_filter)
         filters.addWidget(self.protected_count)
         filters.addStretch(1)
-        self.layout_.addLayout(filters)
+        main_layout.addLayout(filters)
         self.archives = make_table(
             ["N°", tr("Archive"), tr("Format"), tr("Fichiers"), tr("Contient"), "SET", tr("État")],
             badge_columns=(6,),
@@ -2034,8 +2039,8 @@ class ArchivesPage(Page):
             noun="archive",
         )
         self.archives.itemSelectionChanged.connect(self.load_entries)
-        self.layout_.addWidget(self.archives, 2)
-        self.button_row(*self.select_buttons("archives", self.archives))
+        main_layout.addWidget(self.archives, 2)
+        main_layout.addLayout(self._row(*self.select_buttons("archives", self.archives)))
         self.entries = make_table(
             [
                 tr("Fichier dans l'archive"),
@@ -2046,20 +2051,34 @@ class ArchivesPage(Page):
             ],
             noun="fichier",
         )
-        self.layout_.addWidget(self.entries, 2)
-        self.button_row(
-            self.btn(
-                "decompresser",
-                tr("Décompresser les archives choisies (puis Corbeille)"),
-                self.extract,
-            ),
-            self.btn(
-                "corbeille",
-                tr("Mettre à la Corbeille les archives déjà décompressées choisies"),
-                self.trash_redundant,
-            ),
-            self.btn("actualiser", tr("Actualiser"), self.refresh),
+        main_layout.addWidget(self.entries, 2)
+        main_layout.addLayout(
+            self._row(
+                self.btn(
+                    "decompresser",
+                    tr("Décompresser les archives choisies (puis Corbeille)"),
+                    self.extract,
+                ),
+                self.btn(
+                    "corbeille",
+                    tr("Mettre à la Corbeille les archives déjà décompressées choisies"),
+                    self.trash_redundant,
+                ),
+                self.btn("actualiser", tr("Actualiser"), self.refresh),
+            )
         )
+
+        self.tabs.addTab(main, tr("Toutes les archives"))
+        self.tabs.addTab(self._dups_tab(), tr("Archives en double"))
+        self.tabs.currentChanged.connect(self._tab_opened)
+        self.layout_.addWidget(self.tabs, 1)
+
+    @staticmethod
+    def _row(*buttons: QWidget) -> FlowLayout:
+        row = FlowLayout()
+        for button in buttons:
+            row.addWidget(button)
+        return row
 
     def _service(self) -> ArchiveService:
         ctx = self.app.ctx
@@ -2204,6 +2223,179 @@ class ArchivesPage(Page):
             )
         self.app.dialogs.info(self.win, tr("Corbeille"), text)
         self.refresh()
+
+    # ---- archives en double (2.7.3) --------------------------------------------------------
+    TAB_DUPS = 1
+
+    def _dups_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        hint = QLabel(
+            tr(
+                "Trois cas, jamais mélangés : <b>identiques</b> (même empreinte, octet pour "
+                "octet la même archive), <b>même contenu</b> (archive refaite ou renommée, "
+                "mais exactement les mêmes fichiers dedans) et <b>contenue dans une archive "
+                "plus grande</b> (chacun de ses fichiers est aussi dans l'autre). Une archive "
+                "est <b>gardée</b> dans chaque groupe ; seules les autres sont proposées. "
+                "Les archives protégées par mot de passe ou mal lues ne sont comparées que "
+                "par leur empreinte. Rien n'est décompressé ni exécuté."
+            )
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("cardHint")
+        layout.addWidget(hint)
+        top = QHBoxLayout()
+        top.addWidget(
+            self.btn(
+                "chercher_doubles",
+                tr("Chercher les archives en double"),
+                self.find_dups,
+                role="primary",
+            )
+        )
+        self.dup_kind = QComboBox()
+        self.dup_kind.setAccessibleName(tr("Cas affichés"))
+        self.dup_kind.addItem(tr("Tous les cas"), None)
+        for value, label in ARCHIVE_DUP_LABELS.items():
+            self.dup_kind.addItem(tr(label), value)
+        self.dup_kind.currentIndexChanged.connect(lambda _i: self.show_dups())
+        top.addWidget(self.dup_kind)
+        self.dup_summary = QLabel(tr("Pas encore cherché."))
+        self.dup_summary.setObjectName("cardHint")
+        self.dup_summary.setWordWrap(True)
+        top.addWidget(self.dup_summary, 1)
+        layout.addLayout(top)
+        self.dup_table = make_table(
+            [
+                "N°",
+                tr("Cas"),
+                tr("Archive en trop"),
+                tr("Taille"),
+                tr("Fichiers dedans"),
+                tr("Archive gardée"),
+            ],
+            badge_columns=(1,),
+            multi=True,
+            noun="archive",
+        )
+        layout.addWidget(self.dup_table, 1)
+        layout.addLayout(
+            self._row(
+                *self.select_buttons("archives_doubles", self.dup_table),
+                self.btn(
+                    "corbeille_doubles",
+                    tr("Mettre les archives en trop choisies à la Corbeille"),
+                    self.trash_dups,
+                ),
+            )
+        )
+        self.dup_groups: list[ArchiveDupGroup] = []
+        self._dups_searched = False
+        return tab
+
+    def show_tab(self, index: int) -> None:
+        self.tabs.setCurrentIndex(index)
+
+    def _tab_opened(self, index: int) -> None:
+        if index == self.TAB_DUPS and not self._dups_searched and not self.app.busy:
+            self.find_dups()
+
+    def find_dups(self) -> None:
+        def work(ctx: Any, _control: Any, report: Any) -> Any:
+            report(tr("Recherche des archives en double…"))
+            return ArchiveDuplicateService(ctx.conn, ctx.clock, ctx.journal).groups()
+
+        def done(groups: Any) -> None:
+            self.dup_groups = list(groups)
+            self._dups_searched = True
+            self.show_dups()
+
+        self.dup_summary.setText(tr("Recherche en cours…"))
+        self.app.run_task(tr("Archives en double"), work, done)
+
+    def show_dups(self) -> None:
+        if not self._dups_searched:
+            return
+        kind = self.dup_kind.currentData()
+        groups = [g for g in self.dup_groups if kind is None or g.kind == kind]
+        rows = [
+            (
+                copy.file_id,
+                tr(ARCHIVE_DUP_LABELS[g.kind]),
+                copy.rel_path,
+                human_size(copy.size),
+                copy.files or "—",
+                g.keeper.rel_path,
+            )
+            for g in groups
+            for copy in g.copies
+        ]
+        fill_table(self.dup_table, rows)
+        counts = {
+            k: sum(len(g.copies) for g in self.dup_groups if g.kind == k)
+            for k in ARCHIVE_DUP_LABELS
+        }
+        self.dup_summary.setText(
+            tr(
+                "{v} archive(s) en trop ({identical} identique(s), {same} même contenu, "
+                "{inside} contenue(s) dans une autre) · {size} récupérables.",
+                v=sum(counts.values()),
+                identical=counts["identique"],
+                same=counts["meme_contenu"],
+                inside=counts["incluse"],
+                size=human_size(sum(g.reclaim for g in self.dup_groups)),
+            )
+        )
+
+    def trash_dups(self) -> None:
+        chosen = [int(v) for v in selected_values(self.dup_table)]
+        if not chosen:
+            self.app.dialogs.info(
+                self.win,
+                tr("Archives en double"),
+                tr("Cliquez d'abord sur une ou plusieurs archives (ou « Tout sélectionner »)."),
+            )
+            return
+        backend = self.app.ctx.trash
+        if backend is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows."),
+            )
+            return
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Mettre à la Corbeille"),
+            tr(
+                "{v} archive(s) en trop iront dans la Corbeille (récupérables avec "
+                "« Remettre »). L'archive gardée de chaque groupe reste en place et est "
+                "relue juste avant : si elle a changé ou n'est plus là, rien ne part.\n\n"
+                "Continuer ?",
+                v=len(chosen),
+            ),
+        ):
+            self.app.status(tr("Rien n'a été mis à la Corbeille."))
+            return
+
+        def work(ctx: Any, _control: Any, _report: Any) -> Any:
+            return ArchiveDuplicateService(ctx.conn, ctx.clock, ctx.journal).trash(chosen, backend)
+
+        def done(result: Any) -> None:
+            text = tr(
+                "{trashed} archive(s) mise(s) à la Corbeille ({size} libérés).",
+                trashed=result.trashed,
+                size=human_size(result.trashed_bytes),
+            )
+            if result.refused:
+                text += tr("\n{v} laissée(s) en place :\n", v=len(result.refused)) + "\n".join(
+                    f"• n°{a} : {why}" for a, why in result.refused[:10]
+                )
+            self.app.dialogs.info(self.win, tr("Archives en double"), text)
+            self.refresh()
+            self.find_dups()
+
+        self.app.run_task(tr("Archives en double"), work, done)
 
 
 class RiskPage(Page):
