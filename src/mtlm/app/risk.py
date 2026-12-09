@@ -22,6 +22,7 @@ from mtlm.metatrader.risk import (
     scan_binary,
     scan_source,
 )
+from mtlm.store.database import transaction
 
 MAX_READ = 32 * 1024 * 1024
 LEVEL_LABELS = {"élevé": "Risque élevé", "à surveiller": "À surveiller", "info": "Information"}
@@ -57,9 +58,46 @@ def _read(path: bytes) -> bytes | None:
     return b"".join(chunks)
 
 
+@dataclass(frozen=True)
+class SavedRisk:
+    """Fichier à risque gardé par la dernière recherche (2.7.0)."""
+
+    file_id: int
+    rel_path: str
+    level: str
+    reasons: str
+
+
 class RiskService:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
+
+    # ---- résultats gardés (2.7.0) -------------------------------------------------------------
+    def save(self, rows: list[RiskRow], now: str) -> None:
+        """Remplace les résultats gardés par ceux d'une nouvelle recherche."""
+        with transaction(self._conn):
+            self._conn.execute("DELETE FROM risk_finding")
+            self._conn.executemany(
+                "INSERT OR REPLACE INTO risk_finding(file_id, level, reasons) VALUES (?, ?, ?)",
+                [(r.file_id, r.level, r.reasons) for r in rows],
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO risk_scan(id, scanned_at, files_read) VALUES (1, ?, ?)",
+                (now, len(rows)),
+            )
+
+    def saved(self) -> tuple[str | None, list[SavedRisk]]:
+        """(date de la dernière recherche ou None si jamais faite, fichiers encore présents)."""
+        row = self._conn.execute("SELECT scanned_at FROM risk_scan WHERE id = 1").fetchone()
+        rows = [
+            SavedRisk(int(r[0]), str(r[1]), str(r[2]), str(r[3]))
+            for r in self._conn.execute(
+                "SELECT r.file_id, f.rel_path, r.level, r.reasons FROM risk_finding r"
+                " JOIN file_record f ON f.id = r.file_id WHERE f.presence = 'present'"
+            )
+        ]
+        rows.sort(key=lambda r: (level_rank(r.level), r.rel_path))
+        return (str(row[0]) if row else None), rows
 
     def scan(self, *, control: TaskControl | None = None) -> list[RiskRow]:
         ctl = control or TaskControl()

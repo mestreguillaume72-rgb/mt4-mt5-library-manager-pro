@@ -20,6 +20,8 @@ from tests.conftest import ConnectDb
 
 EXPECTED_TABLES = {
     "tool_price",
+    "risk_finding",
+    "risk_scan",
     "source_root",
     "deletion_record",
     "mql_reference",

@@ -20,6 +20,8 @@ from mtlm.store.database import transaction
 
 #: Tables de résultats d'analyse, dans l'ordre (les dépendantes d'abord).
 ANALYSIS_TABLES = (
+    "risk_finding",
+    "risk_scan",
     "association_evidence",
     "association",
     "set_parameter",

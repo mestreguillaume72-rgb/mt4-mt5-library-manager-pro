@@ -267,6 +267,23 @@ def _duplicates(ctx: AppContext, control: TaskControl, _report: Report) -> str:
     )
 
 
+def _risks(ctx: AppContext, control: TaskControl, _report: Report) -> str:
+    """2.7.0 : fichiers à risque cherchés à chaque analyse (lecture seule, jamais exécutés),
+    et gardés pour l'écran « Fichiers à risque »."""
+    from mtlm.app.risk import RiskService
+    from mtlm.core.clock import iso_utc
+
+    service = RiskService(ctx.conn)
+    rows = service.scan(control=control)
+    service.save(rows, iso_utc(ctx.clock.now()))
+    high = sum(r.level == "élevé" for r in rows)
+    return tr(
+        "{v} fichier(s) signalé(s), dont {high} à risque élevé",
+        v=len(rows),
+        high=high,
+    )
+
+
 STEPS: tuple[Step, ...] = (
     Step("inventaire", "Inventaire (lecture seule)", _scan),
     Step("empreintes", "Empreintes SHA-256", _hash),
@@ -276,6 +293,7 @@ STEPS: tuple[Step, ...] = (
     Step("associations", "Associations robot ↔ SET", _associate),
     Step("familles", "Familles et versions", _families),
     Step("doublons", "Doublons et similarités", _duplicates),
+    Step("risques", "Fichiers à risque", _risks),
 )
 STEP_BY_KEY = {s.key: s for s in STEPS}
 

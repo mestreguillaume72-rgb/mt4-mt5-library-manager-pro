@@ -22,11 +22,13 @@ from mtlm.app.companions import DEPENDENCY_LABELS, KIND_LABELS, CompanionService
 from mtlm.app.companions import PLACEMENT_LABELS as LINK_PLACEMENTS
 from mtlm.app.deletion import DeletionResult, DeletionService
 from mtlm.app.duplicates import DuplicateService
+from mtlm.app.empty_dirs import EmptyFolder, EmptyFolderService
 from mtlm.app.families import TYPE_LABELS, FamilyService
 from mtlm.app.folder_dups import FolderDuplicateService, FolderGroup
 from mtlm.app.moves import MoveError, MoveService
 from mtlm.app.presenters import RELATION_LABELS, human_size
 from mtlm.app.prices import PriceService
+from mtlm.app.redundant_dirs import RedundantFolder, RedundantFolderService
 from mtlm.app.risk import LEVEL_LABELS as RISK_LABELS
 from mtlm.app.risk import RiskService
 from mtlm.app.sets import (
@@ -37,6 +39,7 @@ from mtlm.app.sets import (
     SetService,
     certainty_label,
 )
+from mtlm.core.clock import iso_utc
 from mtlm.core.i18n import tr, tr_text
 from mtlm.ui.base import (
     FlowLayout,
@@ -1109,6 +1112,8 @@ class DuplicatesPage(Page):
         exact_layout.addLayout(member_buttons)
         tabs.addTab(exact, tr("Doublons exacts"))
         tabs.addTab(self._folders_tab(), tr("Dossiers en double"))
+        tabs.addTab(self._redundant_tab(), tr("Dossiers en trop"))
+        tabs.addTab(self._empty_tab(), tr("Dossiers vides"))
         similar = QWidget()
         similar_layout = QVBoxLayout(similar)
         self.kind = QComboBox()
@@ -1215,6 +1220,290 @@ class DuplicatesPage(Page):
         layout.addLayout(row)
         self.folder_results: list[FolderGroup] = []
         return tab
+
+    # ---- dossiers en trop (2.7.0) ----------------------------------------------------------
+    def _redundant_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        hint = QLabel(
+            tr(
+                "Dossiers dont <b>chaque fichier existe déjà ailleurs</b>, identique octet "
+                "pour octet : les mettre à la Corbeille ne fait perdre <b>aucun</b> fichier "
+                "(une copie de chacun reste en place, revérifiée juste avant). Utile quand les "
+                "doublons sont des fichiers isolés : c'est le dossier entier qui est en trop. "
+                "Deux dossiers copies l'un de l'autre ne sont jamais proposés tous les deux."
+            )
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("cardHint")
+        layout.addWidget(hint)
+        search = QHBoxLayout()
+        search.addWidget(
+            self.btn(
+                "chercher_en_trop",
+                tr("Chercher les dossiers en trop"),
+                self.find_redundant,
+                role="primary",
+            )
+        )
+        self.redundant_summary = QLabel(tr("Pas encore cherché."))
+        self.redundant_summary.setObjectName("cardHint")
+        self.redundant_summary.setWordWrap(True)
+        search.addWidget(self.redundant_summary, 1)
+        layout.addLayout(search)
+        self.redundant = make_table(
+            [
+                "N°",
+                tr("Dossier en trop"),
+                tr("Fichiers"),
+                tr("Taille"),
+                tr("Exemple de copie gardée"),
+            ],
+            multi=True,
+            noun="dossier",
+        )
+        layout.addWidget(self.redundant, 1)
+        row = FlowLayout()
+        for button in (
+            *self.select_buttons("dossiers_en_trop", self.redundant),
+            self.btn(
+                "corbeille_en_trop",
+                tr("Mettre les dossiers choisis à la Corbeille"),
+                self.trash_redundant,
+            ),
+        ):
+            row.addWidget(button)
+        layout.addLayout(row)
+        self.redundant_results: list[RedundantFolder] = []
+        return tab
+
+    def find_redundant(self) -> None:
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            report(tr("Recherche des dossiers en trop…"))
+            return RedundantFolderService(ctx.conn).find(control=control)
+
+        def done(found: Any) -> None:
+            self.redundant_results = list(found)
+            self.show_redundant()
+
+        self.redundant_summary.setText(tr("Recherche en cours…"))
+        self.app.run_task(tr("Dossiers en trop"), work, done)
+
+    def show_redundant(self) -> None:
+        found = self.redundant_results
+        self.redundant_summary.setText(
+            tr(
+                "{v} dossier(s) en trop · {files} fichier(s) · {size} récupérables.",
+                v=len(found),
+                files=sum(r.copy.files for r in found),
+                size=human_size(sum(r.copy.size for r in found)),
+            )
+        )
+        fill_table(
+            self.redundant,
+            [
+                (n, r.path, r.copy.files, human_size(r.copy.size), r.kept_example)
+                for n, r in enumerate(found, 1)
+            ],
+        )
+
+    def trash_redundant(self) -> None:
+        chosen = [
+            self.redundant_results[int(v) - 1]
+            for v in selected_values(self.redundant)
+            if v.isdigit() and 0 < int(v) <= len(self.redundant_results)
+        ]
+        if not chosen:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossiers en trop"),
+                tr("Cliquez d'abord sur un ou plusieurs dossiers (ou « Tout sélectionner »)."),
+            )
+            return
+        backend = self.app.ctx.trash
+        if backend is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows."),
+            )
+            return
+        copies = [r.copy for r in chosen]
+        examples = "\n".join(f"• {r.path}" for r in chosen[:5])
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Mettre à la Corbeille"),
+            tr(
+                "{v} dossier(s) en trop ({files} fichier(s), {size}) iront dans la Corbeille :"
+                "\n{examples}\n\nChaque fichier existe déjà ailleurs. Avant chaque dossier, "
+                "l'application le relit : il est laissé en place s'il contient un fichier "
+                "inconnu de l'analyse, s'il a changé, ou si un outil ailleurs a besoin de ses "
+                "fichiers. Chaque fichier est revérifié (copie identique gardée, comparée "
+                "octet par octet) et peut être remis en place (écran Quarantaine).\n\n"
+                "Continuer ?",
+                v=len(copies),
+                files=sum(c.files for c in copies),
+                size=human_size(sum(c.size for c in copies)),
+                examples=examples,
+            ),
+        ):
+            self.app.status(tr("Rien n'a été mis à la Corbeille."))
+            return
+
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            return FolderDuplicateService(ctx.conn, ctx.clock, ctx.journal, backend).trash_copies(
+                copies, control=control, report=report
+            )
+
+        def done(result: Any) -> None:
+            lines = [
+                tr(
+                    "{folders} dossier(s) mis à la Corbeille ({files} fichier(s), {size}).",
+                    folders=result.folders,
+                    files=result.files,
+                    size=human_size(result.trashed_bytes),
+                )
+            ]
+            if result.refused:
+                lines.append(tr("{v} dossier(s) laissé(s) en place :", v=len(result.refused)))
+                lines += [f"• {path} : {why}" for path, why in result.refused[:10]]
+            self.app.dialogs.info(self.win, tr("Corbeille"), "\n".join(lines))
+            kept = {path for path, _why in result.refused}
+            gone = {c.path for c in copies} - kept
+            self.redundant_results = [r for r in self.redundant_results if r.path not in gone]
+            self.show_redundant()
+            self.refresh()
+
+        self.app.run_task(tr("Corbeille"), work, done)
+
+    # ---- dossiers vides (2.7.0) ------------------------------------------------------------
+    def _empty_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        hint = QLabel(
+            tr(
+                "Dossiers où il n'y a <b>rien</b> (ou seulement des fichiers créés par le "
+                "système, comme .DS_Store), sous-dossiers vides compris. Ils sont relus juste "
+                "avant la Corbeille : un dossier qui n'est plus vide reste en place. Le dossier "
+                "d'une source n'est jamais proposé."
+            )
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("cardHint")
+        layout.addWidget(hint)
+        search = QHBoxLayout()
+        search.addWidget(
+            self.btn(
+                "chercher_vides",
+                tr("Chercher les dossiers vides"),
+                self.find_empty,
+                role="primary",
+            )
+        )
+        self.empty_summary = QLabel(tr("Pas encore cherché."))
+        self.empty_summary.setObjectName("cardHint")
+        self.empty_summary.setWordWrap(True)
+        search.addWidget(self.empty_summary, 1)
+        layout.addLayout(search)
+        self.empty_folders = make_table(
+            ["N°", tr("Dossier vide"), tr("Sous-dossiers vides")],
+            multi=True,
+            noun="dossier",
+        )
+        layout.addWidget(self.empty_folders, 1)
+        row = FlowLayout()
+        for button in (
+            *self.select_buttons("dossiers_vides", self.empty_folders),
+            self.btn(
+                "corbeille_vides",
+                tr("Mettre les dossiers vides choisis à la Corbeille"),
+                self.trash_empty,
+            ),
+        ):
+            row.addWidget(button)
+        layout.addLayout(row)
+        self.empty_results: list[EmptyFolder] = []
+        return tab
+
+    def find_empty(self) -> None:
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            report(tr("Recherche des dossiers vides…"))
+            return EmptyFolderService(ctx.conn, ctx.clock, ctx.journal).find(control=control)
+
+        def done(found: Any) -> None:
+            self.empty_results = list(found)
+            self.show_empty()
+
+        self.empty_summary.setText(tr("Recherche en cours…"))
+        self.app.run_task(tr("Dossiers vides"), work, done)
+
+    def show_empty(self) -> None:
+        found = self.empty_results
+        self.empty_summary.setText(
+            tr(
+                "{v} dossier(s) vide(s) (dont {inner} sous-dossier(s) vide(s) à l'intérieur).",
+                v=len(found),
+                inner=sum(f.subfolders for f in found),
+            )
+        )
+        fill_table(
+            self.empty_folders,
+            [(n, f.path, f.subfolders) for n, f in enumerate(found, 1)],
+        )
+
+    def trash_empty(self) -> None:
+        chosen = [
+            self.empty_results[int(v) - 1]
+            for v in selected_values(self.empty_folders)
+            if v.isdigit() and 0 < int(v) <= len(self.empty_results)
+        ]
+        if not chosen:
+            self.app.dialogs.info(
+                self.win,
+                tr("Dossiers vides"),
+                tr("Cliquez d'abord sur un ou plusieurs dossiers (ou « Tout sélectionner »)."),
+            )
+            return
+        backend = self.app.ctx.trash
+        if backend is None:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows."),
+            )
+            return
+        examples = "\n".join(f"• {f.path}" for f in chosen[:5])
+        if not self.app.dialogs.confirm(
+            self,
+            tr("Mettre à la Corbeille"),
+            tr(
+                "{v} dossier(s) vide(s) iront dans la Corbeille :\n{examples}\n\nChacun est "
+                "relu juste avant : s'il n'est plus vide, il reste en place. Récupérables "
+                "depuis la Corbeille (« Remettre »).\n\nContinuer ?",
+                v=len(chosen),
+                examples=examples,
+            ),
+        ):
+            self.app.status(tr("Rien n'a été mis à la Corbeille."))
+            return
+
+        def work(ctx: Any, control: Any, report: Any) -> Any:
+            return EmptyFolderService(ctx.conn, ctx.clock, ctx.journal, backend).trash(
+                chosen, control=control, report=report
+            )
+
+        def done(result: Any) -> None:
+            lines = [tr("{v} dossier(s) vide(s) mis à la Corbeille.", v=result.folders)]
+            if result.refused:
+                lines.append(tr("{v} dossier(s) laissé(s) en place :", v=len(result.refused)))
+                lines += [f"• {path} : {why}" for path, why in result.refused[:10]]
+            self.app.dialogs.info(self.win, tr("Corbeille"), "\n".join(lines))
+            kept = {path for path, _why in result.refused}
+            gone = {f.path for f in chosen} - kept
+            self.empty_results = [f for f in self.empty_results if f.path not in gone]
+            self.show_empty()
+
+        self.app.run_task(tr("Corbeille"), work, done)
 
     # ---- dossiers en double ----------------------------------------------------------------
     def find_folders(self) -> None:
@@ -1496,6 +1785,7 @@ class DuplicatesPage(Page):
                 v=len(groups),
                 v2=len(surplus),
             ),
+            allow_unique=False,
         )
 
     def trash_one(self) -> None:
@@ -1511,7 +1801,10 @@ class DuplicatesPage(Page):
         # un autre exemplaire du groupe devient alors la référence. Si tous les exemplaires
         # d'un contenu sont choisis, le dernier est signalé « exemplaire unique ».
         self.trash_with_confirmation(
-            members, "doublons", tr("{v} fichier(s) choisi(s) dans les doublons.", v=len(members))
+            members,
+            "doublons",
+            tr("{v} fichier(s) choisi(s) dans les doublons.", v=len(members)),
+            allow_unique=False,  # 2.7.0 : toujours au moins un exemplaire gardé
         )
 
     def _service(self) -> DuplicateService:
@@ -1923,22 +2216,36 @@ class RiskPage(Page):
             self.btn("corbeille", tr("Mettre les fichiers choisis à la Corbeille"), self.trash),
         )
         self._rows: list[Any] = []
+        self._scanned = False
 
     def scan(self) -> None:
         def work(ctx: Any, control: Any, _report: Any) -> Any:
-            return RiskService(ctx.conn).scan(control=control)
+            service = RiskService(ctx.conn)
+            rows = service.scan(control=control)
+            service.save(rows, iso_utc(ctx.clock.now()))
+            return rows
 
         def done(rows: Any) -> None:
             self._rows = list(rows)
+            self._scanned = True
             self._show()
 
         self.app.run_task(tr("Fichiers à risque"), work, done)
 
     def _show(self) -> None:
+        if not self._scanned:
+            fill_table(self.findings, [])
+            self.summary.setText(
+                tr(
+                    "Pas encore recherché : la recherche se fait à la fin de « Tout "
+                    "analyser », ou maintenant avec « Rechercher les fichiers à risque »."
+                )
+            )
+            return
         fill_table(
             self.findings,
             [
-                (r.file_id, tr(RISK_LABELS.get(r.level, r.level)), r.rel_path, r.reasons)
+                (r.file_id, tr(RISK_LABELS.get(r.level, r.level)), r.rel_path, tr_text(r.reasons))
                 for r in self._rows
             ],
         )
@@ -1971,10 +2278,12 @@ class RiskPage(Page):
         )
 
     def refresh(self) -> None:
-        if self._rows:
-            present = {
-                int(r[0])
-                for r in self.conn.execute("SELECT id FROM file_record WHERE presence = 'present'")
-            }
-            self._rows = [r for r in self._rows if r.file_id in present]
+        """2.7.0 : résultats gardés de la dernière recherche (faite pendant l'analyse)."""
+
+        def shown(found: tuple[str | None, list[Any]]) -> None:
+            scanned_at, rows = found
+            self._scanned = scanned_at is not None
+            self._rows = rows
             self._show()
+
+        self.app.load("risques", lambda conn: RiskService(conn).saved(), shown)

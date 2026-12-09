@@ -93,3 +93,46 @@ def test_langue_refusee_pendant_une_tache(
     assert window.rebuilt is None and language() == "fr"
     assert page.language.currentData() == "fr"
     assert any("Rien n'a été modifié" in text for _title, text in dialogs.infos)
+
+
+def test_onglets_dossiers_en_trop_vides_et_risques(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    """2.7.0 : dossiers en trop et dossiers vides depuis l'écran Doublons ; fichiers à risque
+    affichés dès l'ouverture après l'analyse."""
+    from tests.integration.test_folder_dups import pack
+    from tests.integration.test_trash import FakeTrash
+
+    lib = tmp_path / "lib"
+    pack(lib / "Robots" / "Gold")
+    pack(lib / "Copies" / "Gold copie")
+    (lib / "Robots" / "Gold" / "setup.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (lib / "Vide" / "rien").mkdir(parents=True)
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    click(window, qtbot, "tableau.analyser")
+    wait_idle(window, qtbot)
+    window.app.ctx.trash = FakeTrash(tmp_path / "Corbeille")
+    window.navigate("risques")
+    risks: Any = window.pages["risques"]
+    risks.refresh()
+    names = [risks.findings.item(r, 2).text() for r in range(risks.findings.rowCount())]
+    assert "Robots/Gold/setup.exe" in names  # sans avoir cliqué sur « Rechercher »
+    window.navigate("doublons")
+    page: Any = window.pages["doublons"]
+    click(window, qtbot, "doublons.chercher_en_trop")
+    wait_idle(window, qtbot)
+    assert [r.copy.rel_dir for r in page.redundant_results] == ["Copies"]
+    click(window, qtbot, "doublons.tout_dossiers_en_trop")
+    dialogs.confirm_answer = True
+    click(window, qtbot, "doublons.corbeille_en_trop")
+    wait_idle(window, qtbot)
+    assert not (lib / "Copies").exists() and (lib / "Robots" / "Gold" / "Gold.ex4").exists()
+    assert page.redundant_results == []
+    click(window, qtbot, "doublons.chercher_vides")
+    wait_idle(window, qtbot)
+    assert [f.rel_dir for f in page.empty_results] == ["Vide"]
+    click(window, qtbot, "doublons.tout_dossiers_vides")
+    click(window, qtbot, "doublons.corbeille_vides")
+    wait_idle(window, qtbot)
+    assert not (lib / "Vide").exists()

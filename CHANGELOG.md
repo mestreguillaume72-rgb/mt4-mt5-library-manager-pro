@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.0
+
+- **Fichiers à risque** : recherchés automatiquement à la fin de « Tout analyser » (nouvelle
+  étape 9) et **gardés** : l'écran les affiche dès son ouverture (avant : seulement après un
+  clic sur « Rechercher », et perdus en quittant l'écran).
+- **Doublons → « Dossiers en trop »** : dossiers dont chaque fichier existe déjà ailleurs,
+  identique octet pour octet (même s'ils ne sont pas la copie exacte d'un autre dossier). C'est
+  le dossier du dessus qui est proposé, pas des fichiers isolés. Deux dossiers copies l'un de
+  l'autre ne sont jamais proposés tous les deux ; chaque fichier est revérifié avant la
+  Corbeille.
+- **Doublons → « Dossiers vides »** : dossiers sans rien dedans (ou seulement .DS_Store…),
+  sous-dossiers vides compris ; relus juste avant la Corbeille.
+- **Doublons : toujours un exemplaire gardé** : la Corbeille depuis l'écran Doublons refuse
+  désormais de retirer le dernier exemplaire d'un contenu, même si tous sont sélectionnés.
+
 ## 2.6.2
 
 - **Changer de langue ne touche que la langue** : l'écran Analyse affiche le résumé de la

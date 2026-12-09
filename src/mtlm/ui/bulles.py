@@ -203,6 +203,8 @@ for _name in (
     "quarantaine.tout_lots",
     "quarantaine.tout_corbeille",
     "sources_mq.tout_sources",
+    "doublons.tout_dossiers_en_trop",
+    "doublons.tout_dossiers_vides",
 ):
     ACTION_TIPS[_name] = _TOUT
     ACTION_TIPS[_name.replace(".tout_", ".aucun_")] = _AUCUN
@@ -221,8 +223,18 @@ ACTION_TIPS.update(
         "doublons.corbeille_groupe": "Met à la Corbeille les copies en trop de tous les "
         "groupes choisis ; la référence de chaque groupe reste. Chaque copie est revérifiée.",
         "doublons.corbeille_fichier": "Met à la Corbeille les fichiers choisis dans la "
-        "liste du bas, après une seule confirmation. Les références sont protégées.",
+        "liste du bas, après une seule confirmation. Un exemplaire de chaque contenu est "
+        "toujours gardé.",
         "doublons.octets": "Compare octet par octet tous les fichiers des groupes choisis.",
+        "doublons.chercher_en_trop": "Cherche les dossiers dont chaque fichier existe déjà "
+        "ailleurs, identique (rien n'est modifié pendant la recherche).",
+        "doublons.corbeille_en_trop": "Met les dossiers en trop choisis à la Corbeille, "
+        "après confirmation. Chaque fichier est revérifié : une copie identique reste "
+        "ailleurs.",
+        "doublons.chercher_vides": "Cherche les dossiers où il n'y a rien (lecture seule de "
+        "la liste des dossiers).",
+        "doublons.corbeille_vides": "Met les dossiers vides choisis à la Corbeille, après "
+        "confirmation ; chacun est relu juste avant.",
         "doublons.reference": "Garde le fichier choisi comme exemplaire de référence de son "
         "groupe : c'est lui qui reste en place.",
         "sets.accepter": "Confirme que les associations choisies sont justes. Rien n'est "
