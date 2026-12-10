@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.5
+
+- Windows : la mise à la Corbeille d'un dossier entier (nouveauté 2.7.4) refusait tous les dossiers à cause des séparateurs « / » et « \\ » mélangés ; chemins désormais normalisés.
+
 ## 2.7.4
 
 - Corbeille beaucoup plus rapide, surtout sur disque dur externe :

@@ -418,10 +418,16 @@ class DeletionService:
                 item = self._file(file_id)
                 if item is not None:
                     checked.append((item, None))
-            prefix = folder.rstrip(os.sep.encode())
-            if not all(item.path.startswith(prefix + os.sep.encode()) for item, _k in checked):
-                result.refused.append((0, tr("fichier hors du dossier")))
-                return result
+            # Chemins comparés normalisés (Windows mélange « / » et « \\ », casse ignorée).
+            prefix = os.path.normpath(folder)
+            base = os.path.normcase(prefix) + os.sep.encode()
+            suffixes: dict[int, bytes] = {}
+            for item, _keeper in checked:
+                path = os.path.normpath(item.path)
+                if not os.path.normcase(path).startswith(base):
+                    result.refused.append((item.file_id, tr("fichier hors du dossier")))
+                    return result
+                suffixes[item.file_id] = path[len(prefix) :]
             try:
                 location = self._backend(folder)
             except (TrashError, OSError) as exc:
@@ -434,7 +440,7 @@ class DeletionService:
                     trashed = (
                         location
                         if location == WINDOWS_UNKNOWN
-                        else location + item.path[len(prefix) :]
+                        else location + suffixes[item.file_id]
                     )
                     self._conn.execute(
                         "INSERT INTO deletion_record(file_id, origin, original_path_bytes,"
