@@ -31,9 +31,9 @@ from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import tr
 from mtlm.fs.reader import FileIdentity, path_identity
 from mtlm.hashing.sha256 import UnstableFileError, hash_file
-from mtlm.store.database import transaction
+from mtlm.store.database import file_action_writes, transaction
 from mtlm.transfer.move import make_folder
-from mtlm.transfer.trash import TrashBackend, TrashError, put_back
+from mtlm.transfer.trash import WINDOWS_UNKNOWN, TrashBackend, TrashError, put_back
 
 ORIGINS = (
     "doublons",
@@ -197,9 +197,8 @@ class DeletionService:
         except (OSError, UnstableFileError):
             return False
 
-    def _keeper(self, item: _File, excluded: set[int]) -> tuple[str, int | None, bytes] | None:
-        """Copie identique conservée, vérifiée octet par octet (référence en priorité)."""
-        candidates = self._conn.execute(
+    def _candidates(self, item: _File, excluded: set[int]) -> list[tuple[int, bytes]]:
+        rows = self._conn.execute(
             "SELECT f.id, s.path, f.rel_path_bytes FROM file_record f"
             " JOIN source_root s ON s.id = f.root_id"
             " LEFT JOIN duplicate_member m ON m.file_id = f.id"
@@ -208,20 +207,43 @@ class DeletionService:
             " ORDER BY coalesce(m.is_reference, 0) DESC, f.id",
             (item.content_id, item.file_id),
         ).fetchall()
-        for other_id, root, rel in candidates:
-            if int(other_id) in excluded:
-                continue
-            other = os.path.join(os.fsencode(root), bytes(rel))  # noqa: PTH118
+        return [
+            (int(other_id), os.path.join(os.fsencode(root), bytes(rel)))  # noqa: PTH118
+            for other_id, root, rel in rows
+            if int(other_id) not in excluded
+        ]
+
+    def _verify(
+        self, item: _File, excluded: set[int]
+    ) -> tuple[bool, tuple[str, int | None, bytes] | None]:
+        """(fichier inchangé ?, copie identique conservée). 2.7.4 : **une seule lecture** du
+        fichier sert à la fois à revérifier son empreinte et à le comparer octet par octet à
+        la première copie candidate (avant : deux lectures, plus celle de la copie)."""
+        candidates = self._candidates(item, excluded)
+        first = candidates[0] if candidates else None
+        try:
+            if not path_identity(item.path).same_file(item.identity):
+                return False, None
+            result = hash_file(
+                item.path, expected=item.identity, compare_to=first[1] if first else None
+            )
+        except (OSError, UnstableFileError):
+            return False, None
+        if result.sha256 != item.sha256:
+            return False, None
+        if first is not None and result.same_as_other:
+            return True, ("fichier", first[0], first[1])
+        for other_id, other in candidates[1:]:
             if same_bytes(item.path, other):
-                return "fichier", int(other_id), other
+                return True, ("fichier", other_id, other)
         for (copy,) in self._conn.execute(
             "SELECT dest_path_bytes FROM quarantine_entry WHERE file_id = ? AND state = 'verified'"
             " ORDER BY id DESC",
             (item.file_id,),
         ):
             if copy is not None and same_bytes(item.path, bytes(copy)):
-                return "quarantaine", None, bytes(copy)
-        return None
+                return True, ("quarantaine", None, bytes(copy))
+        return True, None
 
     def unique_among(self, file_ids: list[int]) -> list[int]:
         """Fichiers choisis qui seront des **exemplaires uniques** au moment de partir : aucune
@@ -273,77 +295,182 @@ class DeletionService:
             )
         result = DeletionResult()
         removed: set[int] = set()
-        for file_id in dict.fromkeys(file_ids):
-            item = self._file(file_id)
-            if item is None:
-                self._hash_now(file_id)
+        with file_action_writes(self._conn):
+            for file_id in dict.fromkeys(file_ids):
                 item = self._file(file_id)
-            if item is None:
-                result.refused.append((file_id, tr("fichier absent, non analysé ou non ordinaire")))
-                continue
-            if not self._unchanged(item):
-                result.refused.append(
-                    (file_id, tr("fichier modifié depuis l'analyse : relancez-la"))
-                )
-                continue
-            keeper = self._keeper(item, removed | {file_id})
-            if keeper is None and not allow_unique:
-                result.refused.append(
-                    (file_id, tr("exemplaire unique : aucune copie identique n'est conservée"))
-                )
-                continue
-            try:
-                location = self._backend(item.path)
-            except (TrashError, OSError) as exc:
-                result.refused.append((file_id, tr("Corbeille : {exc}", exc=exc)))
+                if item is None:
+                    self._hash_now(file_id)
+                    item = self._file(file_id)
+                if item is None:
+                    result.refused.append(
+                        (file_id, tr("fichier absent, non analysé ou non ordinaire"))
+                    )
+                    continue
+                unchanged, keeper = self._verify(item, removed | {file_id})
+                if not unchanged:
+                    result.refused.append(
+                        (file_id, tr("fichier modifié depuis l'analyse : relancez-la"))
+                    )
+                    continue
+                if keeper is None and not allow_unique:
+                    result.refused.append(
+                        (file_id, tr("exemplaire unique : aucune copie identique n'est conservée"))
+                    )
+                    continue
+                try:
+                    location = self._backend(item.path)
+                except (TrashError, OSError) as exc:
+                    result.refused.append((file_id, tr("Corbeille : {exc}", exc=exc)))
+                    self._journal.append(
+                        ACTOR_USER,
+                        "trash.file",
+                        f"fichier={file_id}",
+                        result="failed",
+                        details={"origine": origin, "erreur": str(exc)},
+                    )
+                    continue
+                kind, keeper_id, keeper_path = keeper if keeper else ("aucun", None, None)
+                now = iso_utc(self._clock.now())
+                with transaction(self._conn):
+                    self._conn.execute(
+                        "INSERT INTO deletion_record(file_id, origin, original_path_bytes,"
+                        " trash_path_bytes, sha256, size, keeper_kind, keeper_file_id,"
+                        " keeper_path_bytes, state, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)",
+                        (
+                            file_id,
+                            origin,
+                            item.path,
+                            location,
+                            item.sha256,
+                            item.size,
+                            kind,
+                            keeper_id,
+                            keeper_path,
+                            now,
+                        ),
+                    )
+                    self._conn.execute(
+                        "UPDATE file_record SET presence = 'missing' WHERE id = ?", (file_id,)
+                    )
+                    self._forget_duplicate(file_id)
+                removed.add(file_id)
+                result.trashed += 1
+                result.trashed_bytes += item.size
+                result.unique += keeper is None
                 self._journal.append(
                     ACTOR_USER,
                     "trash.file",
-                    f"fichier={file_id}",
-                    result="failed",
-                    details={"origine": origin, "erreur": str(exc)},
+                    _decode(item.path),
+                    details={
+                        "fichier": file_id,
+                        "origine": origin,
+                        "corbeille": _decode(location),
+                        "sha256": item.sha256.hex(),
+                        "copie_conservee": _decode(keeper_path) if keeper_path else None,
+                        "exemplaire_unique": keeper is None,
+                    },
                 )
-                continue
-            kind, keeper_id, keeper_path = keeper if keeper else ("aucun", None, None)
+        return result
+
+    def trash_folder(
+        self, folder: bytes, file_ids: list[int], extra_ids: list[int], origin: str
+    ) -> DeletionResult:
+        """2.7.4 : met un **dossier entier** à la Corbeille en un seul geste (au lieu d'un appel
+        par fichier, très lent sur un disque dur). Avant, chaque fichier de ``file_ids`` est
+        revérifié et doit avoir une copie identique **hors du dossier** ; s'il en manque une
+        seule, rien ne part. ``extra_ids`` : fichiers sans importance du dossier (.DS_Store…),
+        partis avec lui. Chaque fichier garde sa fiche (remise en place possible)."""
+        if origin not in ORIGINS:
+            raise DeletionError(tr("Origine inconnue : {origin}", origin=origin))
+        if self._backend is None:
+            raise DeletionError(
+                tr("La mise à la Corbeille n'est disponible que sur Mac et Windows.")
+            )
+        result = DeletionResult()
+        inside = set(file_ids) | set(extra_ids)
+        checked: list[tuple[_File, tuple[str, int | None, bytes] | None]] = []
+        with file_action_writes(self._conn):
+            for file_id in dict.fromkeys(file_ids):
+                item = self._file(file_id)
+                if item is None:
+                    self._hash_now(file_id)
+                    item = self._file(file_id)
+                if item is None:
+                    result.refused.append(
+                        (file_id, tr("fichier absent, non analysé ou non ordinaire"))
+                    )
+                    continue
+                unchanged, keeper = self._verify(item, inside)
+                if not unchanged:
+                    result.refused.append(
+                        (file_id, tr("fichier modifié depuis l'analyse : relancez-la"))
+                    )
+                elif keeper is None:
+                    result.refused.append(
+                        (file_id, tr("exemplaire unique : aucune copie identique n'est conservée"))
+                    )
+                else:
+                    checked.append((item, keeper))
+            if result.refused:
+                return result
+            for file_id in dict.fromkeys(extra_ids):
+                item = self._file(file_id)
+                if item is not None:
+                    checked.append((item, None))
+            prefix = folder.rstrip(os.sep.encode())
+            if not all(item.path.startswith(prefix + os.sep.encode()) for item, _k in checked):
+                result.refused.append((0, tr("fichier hors du dossier")))
+                return result
+            try:
+                location = self._backend(folder)
+            except (TrashError, OSError) as exc:
+                result.refused.append((0, tr("Corbeille : {exc}", exc=exc)))
+                return result
             now = iso_utc(self._clock.now())
             with transaction(self._conn):
-                self._conn.execute(
-                    "INSERT INTO deletion_record(file_id, origin, original_path_bytes,"
-                    " trash_path_bytes, sha256, size, keeper_kind, keeper_file_id,"
-                    " keeper_path_bytes, state, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)",
-                    (
-                        file_id,
-                        origin,
-                        item.path,
-                        location,
-                        item.sha256,
-                        item.size,
-                        kind,
-                        keeper_id,
-                        keeper_path,
-                        now,
-                    ),
-                )
-                self._conn.execute(
-                    "UPDATE file_record SET presence = 'missing' WHERE id = ?", (file_id,)
-                )
-                self._forget_duplicate(file_id)
-            removed.add(file_id)
-            result.trashed += 1
-            result.trashed_bytes += item.size
-            result.unique += keeper is None
+                for item, keeper in checked:
+                    kind, keeper_id, keeper_path = keeper if keeper else ("aucun", None, None)
+                    trashed = (
+                        location
+                        if location == WINDOWS_UNKNOWN
+                        else location + item.path[len(prefix) :]
+                    )
+                    self._conn.execute(
+                        "INSERT INTO deletion_record(file_id, origin, original_path_bytes,"
+                        " trash_path_bytes, sha256, size, keeper_kind, keeper_file_id,"
+                        " keeper_path_bytes, state, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'trashed', ?)",
+                        (
+                            item.file_id,
+                            origin,
+                            item.path,
+                            trashed,
+                            item.sha256,
+                            item.size,
+                            kind,
+                            keeper_id,
+                            keeper_path,
+                            now,
+                        ),
+                    )
+                    self._conn.execute(
+                        "UPDATE file_record SET presence = 'missing' WHERE id = ?",
+                        (item.file_id,),
+                    )
+                    self._forget_duplicate(item.file_id)
+                    if keeper is not None:
+                        result.trashed += 1
+                        result.trashed_bytes += item.size
             self._journal.append(
                 ACTOR_USER,
-                "trash.file",
-                _decode(item.path),
+                "trash.folder_whole",
+                _decode(folder),
                 details={
-                    "fichier": file_id,
                     "origine": origin,
                     "corbeille": _decode(location),
-                    "sha256": item.sha256.hex(),
-                    "copie_conservee": _decode(keeper_path) if keeper_path else None,
-                    "exemplaire_unique": keeper is None,
+                    "fichiers": result.trashed,
+                    "octets": result.trashed_bytes,
                 },
             )
         return result

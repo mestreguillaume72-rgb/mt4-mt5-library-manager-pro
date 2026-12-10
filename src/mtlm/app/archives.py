@@ -24,7 +24,7 @@ from mtlm.core.errors import MtlmError
 from mtlm.core.i18n import tr
 from mtlm.fs.reader import FileIdentity, path_identity
 from mtlm.hashing.sha256 import UnstableFileError, hash_file
-from mtlm.store.database import transaction
+from mtlm.store.database import file_action_writes, transaction
 from mtlm.transfer.extract import ExtractError, extract_verified
 from mtlm.transfer.trash import TrashBackend
 
@@ -266,6 +266,12 @@ class ArchiveService:
         ]
 
     def extract(
+        self, archive_ids: list[int], backend: TrashBackend | None, *, trash_archive: bool
+    ) -> ExtractSummary:
+        with file_action_writes(self._conn):
+            return self._extract_now(archive_ids, backend, trash_archive=trash_archive)
+
+    def _extract_now(
         self,
         archive_ids: list[int],
         backend: TrashBackend | None,
@@ -315,6 +321,12 @@ class ArchiveService:
         return summary
 
     def trash_redundant(
+        self, archive_ids: list[int], backend: TrashBackend | None
+    ) -> ExtractSummary:
+        with file_action_writes(self._conn):
+            return self._trash_redundant_now(archive_ids, backend)
+
+    def _trash_redundant_now(
         self, archive_ids: list[int], backend: TrashBackend | None
     ) -> ExtractSummary:
         """Corbeille des archives **déjà décompressées** : chaque fichier qu'elles contiennent

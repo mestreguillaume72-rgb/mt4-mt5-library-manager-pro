@@ -62,6 +62,28 @@ def analysis_writes(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA synchronous = FULL")
 
 
+@contextmanager
+def file_action_writes(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """2.7.4 : pendant une mise à la Corbeille de nombreux fichiers, ``synchronous=NORMAL``
+    puis **une seule** écriture forcée à la fin (``wal_checkpoint(FULL)``) au lieu de
+    plusieurs par fichier. Sur un disque dur, chaque écriture forcée coûte 10 à 30 ms : c'est
+    ce qui rendait la Corbeille lente. Chaque fiche reste enregistrée (journal WAL) même si
+    l'application est fermée brutalement ; seule une coupure de courant pendant l'opération
+    peut faire perdre les dernières fiches, et les fichiers restent alors dans la Corbeille
+    du système (« Remettre » du Finder). Imbricable : seul le niveau extérieur termine."""
+    previous = int(conn.execute("PRAGMA synchronous").fetchone()[0])
+    if previous <= 1:  # déjà rapide (analyse ou niveau extérieur)
+        yield conn
+        return
+    conn.execute("PRAGMA synchronous = NORMAL")
+    try:
+        yield conn
+    finally:
+        conn.execute(f"PRAGMA synchronous = {previous}")
+        if not conn.in_transaction:
+            conn.execute("PRAGMA wal_checkpoint(FULL)")
+
+
 def integrity_ok(conn: sqlite3.Connection, *, quick: bool = False) -> bool:
     """Contrôle d'intégrité. ``quick`` : structure de chaque page vérifiée (« quick_check »),
     sans recouper chaque index avec sa table — plusieurs fois plus rapide sur une grande base

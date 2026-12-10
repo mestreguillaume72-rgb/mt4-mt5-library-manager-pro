@@ -234,7 +234,12 @@ def put_back(trashed: bytes, original: bytes) -> None:
         raise TrashError("un fichier occupe déjà l'emplacement d'origine : rien n'est écrasé")
     parent = os.path.dirname(original)
     if not os.path.isdir(parent):
-        raise TrashError("le dossier d'origine n'existe plus")
+        # 2.7.4 : un dossier entier est parti à la Corbeille ; son dossier est recréé (rien
+        # n'est écrasé : seuls des dossiers manquants sont créés).
+        try:
+            os.makedirs(parent, exist_ok=True)
+        except OSError as exc:
+            raise TrashError("le dossier d'origine n'existe plus") from exc
     try:
         os.link(trashed, original)  # échoue si la cible existe : aucun écrasement possible
     except OSError as exc:

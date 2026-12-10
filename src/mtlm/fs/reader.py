@@ -85,6 +85,9 @@ class ReadOnlyFile:
         while chunk := os.read(self._fd, size):
             yield chunk
 
+    def read(self, size: int) -> bytes:
+        return os.read(self._fd, size)
+
     def current_identity(self) -> FileIdentity:
         return FileIdentity.of(os.fstat(self._fd))
 

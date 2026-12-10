@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.4
+
+- Corbeille beaucoup plus rapide, surtout sur disque dur externe :
+  - une seule écriture forcée de la base par opération au lieu de plus de 4 par fichier (mesuré : 1 276 → 37 pour 300 fichiers) ;
+  - chaque fichier est relu une seule fois : la même lecture revérifie son empreinte et le compare octet par octet à la copie gardée ;
+  - un dossier en double ou en trop part en un seul appel à la Corbeille (au lieu d'un appel par fichier), après vérification de chacun de ses fichiers ; s'il en manque une seule copie, le dossier entier reste en place.
+- Remettre un fichier d'un dossier mis à la Corbeille recrée son dossier d'origine si besoin (rien n'est écrasé).
+
 ## 2.7.3
 
 - Écran Archives : nouvel onglet « Archives en double », cherché tout seul à l'ouverture. Trois cas distincts : identiques (même empreinte SHA-256), même contenu (archive refaite ou renommée, mêmes fichiers dedans) et contenue dans une archive plus grande.

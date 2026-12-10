@@ -22,7 +22,6 @@ place »). Le dossier, vidé, est retiré ; rien n'est jamais effacé définitiv
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import sqlite3
@@ -33,12 +32,12 @@ from dataclasses import dataclass, field
 from mtlm.app.deletion import DeletionService
 from mtlm.app.duplicates import looks_like_copy
 from mtlm.app.prefix import bounds, under
-from mtlm.audit.journal import ACTOR_USER, AuditJournal
+from mtlm.audit.journal import AuditJournal
 from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
-from mtlm.transfer.move import remove_empty_folder
-from mtlm.transfer.trash import TrashBackend, TrashError
+from mtlm.store.database import file_action_writes
+from mtlm.transfer.trash import TrashBackend
 
 #: Fichiers créés par le système, ignorés dans la comparaison des dossiers.
 JUNK_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini", "icon\r", ".localized"})
@@ -264,6 +263,16 @@ class FolderDuplicateService:
         control: TaskControl | None = None,
         report: Callable[[str], None] | None = None,
     ) -> FolderTrashResult:
+        with file_action_writes(self._conn):
+            return self._trash_copies_now(copies, control=control, report=report)
+
+    def _trash_copies_now(
+        self,
+        copies: list[FolderCopy],
+        *,
+        control: TaskControl | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> FolderTrashResult:
         """Met à la Corbeille les dossiers donnés (jamais le dossier gardé : l'appelant ne
         donne que les dossiers en trop)."""
         deletion = DeletionService(self._conn, self._clock, self._journal, self._backend)
@@ -317,30 +326,18 @@ class FolderDuplicateService:
                 "des outils hors de ce dossier ont besoin de ses fichiers : {v}",
                 v=", ".join(needed[:3]),
             )
-        done = deletion.trash([i for i, _r, _s in real], "doublons")
-        result.files += done.trashed
-        result.trashed_bytes += done.trashed_bytes
+        # 2.7.4 : tout le dossier en un seul geste (après vérification de chaque fichier) ;
+        # s'il manque une seule copie, rien ne part.
+        junk = [i for i, rel, _s in indexed if is_junk(rel.rpartition("/")[2])]
+        done = deletion.trash_folder(top, [i for i, _r, _s in real], junk, "doublons")
         if done.refused:
             return tr(
-                "{v} fichier(s) laissé(s) en place ({why}) ; le dossier est gardé",
+                "{v} fichier(s) non vérifié(s) ({why}) : le dossier est laissé en place",
                 v=len(done.refused),
                 why=done.refused[0][1],
             )
-        junk = [i for i, rel, _s in indexed if is_junk(rel.rpartition("/")[2])]
-        if junk:
-            deletion.trash(junk, "doublons", allow_unique=True)
-        for current, _dirs, names in os.walk(top, topdown=False):
-            for name in names:
-                if is_junk(os.fsdecode(name)) and self._backend is not None:
-                    with contextlib.suppress(TrashError, OSError):
-                        self._backend(os.path.join(current, name))
-            remove_empty_folder(current)
-        self._journal.append(
-            ACTOR_USER,
-            "trash.folder",
-            copy.path,
-            details={"fichiers": done.trashed, "octets": done.trashed_bytes},
-        )
+        result.files += done.trashed
+        result.trashed_bytes += done.trashed_bytes
         if os.path.isdir(top):
             return tr("fichiers à la Corbeille, mais le dossier n'a pas pu être retiré")
         result.folders += 1

@@ -24,6 +24,7 @@ from mtlm.app.deletion import DeletionService
 from mtlm.audit.journal import AuditJournal
 from mtlm.core.clock import Clock
 from mtlm.core.i18n import tr
+from mtlm.store.database import file_action_writes
 from mtlm.transfer.trash import TrashBackend
 
 KINDS = ("identique", "meme_contenu", "incluse")
@@ -152,6 +153,10 @@ class ArchiveDuplicateService:
         return result
 
     def trash(self, archive_ids: list[int], backend: TrashBackend | None) -> ArchiveDupResult:
+        with file_action_writes(self._conn):
+            return self._trash_now(archive_ids, backend)
+
+    def _trash_now(self, archive_ids: list[int], backend: TrashBackend | None) -> ArchiveDupResult:
         """Corbeille des archives choisies **qui sont des copies** (jamais l'archive gardée
         de leur groupe). Les identiques partent après comparaison octet par octet ; les
         autres seulement si l'archive gardée est encore là et inchangée."""

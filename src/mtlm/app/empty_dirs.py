@@ -26,7 +26,7 @@ from mtlm.audit.journal import ACTOR_USER, AuditJournal
 from mtlm.core.clock import Clock
 from mtlm.core.control import TaskControl
 from mtlm.core.i18n import tr
-from mtlm.store.database import transaction
+from mtlm.store.database import file_action_writes, transaction
 from mtlm.transfer.trash import TrashBackend, TrashError
 
 
@@ -133,6 +133,16 @@ class EmptyFolderService:
         return False
 
     def trash(
+        self,
+        folders: list[EmptyFolder],
+        *,
+        control: TaskControl | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> EmptyTrashResult:
+        with file_action_writes(self._conn):
+            return self._trash_now(folders, control=control, report=report)
+
+    def _trash_now(
         self,
         folders: list[EmptyFolder],
         *,

@@ -24,6 +24,8 @@ class HashResult:
     sha256: bytes
     size: int
     identity: FileIdentity
+    #: 2.7.4 : avec ``compare_to``, vrai si l'autre fichier a exactement les mêmes octets.
+    same_as_other: bool | None = None
 
 
 def hash_file(
@@ -32,12 +34,17 @@ def hash_file(
     expected: FileIdentity | None = None,
     chunk_size: int = DEFAULT_CHUNK,
     on_chunk: Callable[[int], None] | None = None,
+    compare_to: bytes | None = None,
 ) -> HashResult:
     """Calcule le SHA-256 de ``path`` en lecture seule.
 
     ``expected`` : identité relevée lors de l'inventaire ; si le fichier a changé depuis,
     l'empreinte est refusée (il faut ré-inventorier). ``on_chunk`` est appelé après chaque
     bloc avec le nombre d'octets lus (progression, pause, annulation).
+
+    ``compare_to`` (2.7.4) : un autre fichier comparé **octet par octet dans la même
+    lecture** (une seule lecture au lieu de deux, précieux sur un disque dur) ; résultat dans
+    ``same_as_other``. Si l'autre est illisible, ``same_as_other`` est faux.
     """
     # Chemin comparé au chemin (inventaire → maintenant → après lecture), fichier ouvert
     # comparé au fichier ouvert ; entre les deux, seulement taille et date (voir
@@ -51,13 +58,51 @@ def hash_file(
             raise UnstableFileError("modifié depuis l'inventaire : relancez l'inventaire")
         digest = hashlib.sha256()
         total = 0
-        for chunk in handle.chunks(chunk_size):
-            digest.update(chunk)
-            total += len(chunk)
-            if on_chunk is not None:
-                on_chunk(len(chunk))
+        other = _open_other(compare_to, before.size) if compare_to is not None else None
+        same = other is not None
+        try:
+            for chunk in handle.chunks(chunk_size):
+                digest.update(chunk)
+                total += len(chunk)
+                if same and other is not None:
+                    try:
+                        same = _read_exactly(other, len(chunk)) == chunk
+                    except OSError:
+                        same = False
+                if on_chunk is not None:
+                    on_chunk(len(chunk))
+            if same and other is not None:
+                try:
+                    same = not _read_exactly(other, 1)  # l'autre n'est pas plus long
+                except OSError:
+                    same = False
+        finally:
+            if other is not None:
+                other.close()
         after_fd = handle.current_identity()
     after_path = path_identity(path)
     if before != after_fd or after_path != path_before or total != before.size:
         raise UnstableFileError("modifié pendant la lecture : empreinte non fiable")
-    return HashResult(digest.digest(), total, path_before)
+    return HashResult(digest.digest(), total, path_before, same if compare_to is not None else None)
+
+
+def _open_other(path: bytes, size: int) -> ReadOnlyFile | None:
+    try:
+        other = ReadOnlyFile(path)
+    except OSError:
+        return None
+    if other.opened_identity.size != size:
+        other.close()
+        return None
+    return other
+
+
+def _read_exactly(handle: ReadOnlyFile, size: int) -> bytes:
+    parts = []
+    while size > 0:
+        part = handle.read(size)
+        if not part:
+            break
+        parts.append(part)
+        size -= len(part)
+    return b"".join(parts)
