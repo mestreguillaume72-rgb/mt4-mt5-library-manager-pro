@@ -18,6 +18,7 @@ import os
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from itertools import combinations
 
@@ -61,6 +62,15 @@ def reference_rank(rel_path: str, mtime_ns: int, file_id: int, certainty: int) -
 METATRADER_EXTS = "'mq4', 'mq5', 'ex4', 'ex5', 'mqh', 'dll', 'tpl', 'chr', 'mqproj'"
 
 
+def _ext_clause(column: str, exts: Collection[str] | None) -> str:
+    """« AND colonne IN (?, ?…) » pour un choix d'extensions ; rien si toutes (``None``)."""
+    if exts is None:
+        return ""
+    if not exts:
+        return " AND 0"
+    return f" AND coalesce({column}, '') IN ({','.join('?' * len(exts))})"
+
+
 class DuplicateError(MtlmError):
     """Groupe ou fichier inconnu, ou choix de référence invalide."""
 
@@ -88,6 +98,7 @@ class GroupRow:
     reference_chosen_by_user: bool
     name: str = ""  # nom du fichier de référence (2.2.2)
     kind: str = "autre"  # robot, indicateur, script, SET, autre fichier MetaTrader, autre
+    ext: str = ""  # extension du fichier gardé (2.7.6)
 
 
 @dataclass(frozen=True)
@@ -332,30 +343,46 @@ class DuplicateService:
 
     # ---- consultation ------------------------------------------------------------------------
     def groups(
-        self, limit: int = 200, after_id: int = 0, kind: str | None = None
+        self,
+        limit: int = 200,
+        after_id: int = 0,
+        kind: str | None = None,
+        exts: Collection[str] | None = None,
     ) -> list[GroupRow]:
         """Groupes de doublons exacts, avec le nom et le type du fichier (2.2.2) ;
         ``kind`` : seulement les robots (« ea »), indicateurs, scripts, SET (« set »), autres
         fichiers MetaTrader (« metatrader ») ou autres fichiers (« autre »)."""
         return [
             GroupRow(
-                int(r[0]), bytes(r[1]).hex(), int(r[2]), int(r[3]), r[4], bool(r[5]), r[6], r[7]
+                int(r[0]),
+                bytes(r[1]).hex(),
+                int(r[2]),
+                int(r[3]),
+                r[4],
+                bool(r[5]),
+                r[6],
+                r[8],
+                r[7] or "",
             )
             for r in self._conn.execute(
                 "SELECT * FROM (SELECT g.id, g.sha256, g.size, g.member_count,"
-                " g.reference_file_id, g.reference_chosen_by_user, coalesce(f.name, ''),"
+                " g.reference_file_id, g.reference_chosen_by_user, coalesce(f.name, ''), f.ext,"
                 " CASE WHEN f.ext = 'set' THEN 'set'"
                 " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
                 f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END AS kind,"
                 " g.size * (g.member_count - 1) AS wasted"
                 " FROM duplicate_group g LEFT JOIN file_record f ON f.id = g.reference_file_id"
                 " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id WHERE g.id > ?)"
-                " WHERE (? IS NULL OR kind = ?) ORDER BY wasted DESC, id LIMIT ?",
-                (after_id, kind, kind, limit),
+                " WHERE (? IS NULL OR kind = ?)"
+                + _ext_clause("ext", exts)
+                + " ORDER BY wasted DESC, id LIMIT ?",
+                (after_id, kind, kind, *(exts or ()), limit),
             )
         ]
 
-    def totals(self, kind: str | None = None) -> tuple[int, int, int]:
+    def totals(
+        self, kind: str | None = None, exts: Collection[str] | None = None
+    ) -> tuple[int, int, int]:
         """(groupes, copies en trop, octets récupérables) pour un type de fichier ou tous."""
         row = self._conn.execute(
             "SELECT count(*), coalesce(sum(g.member_count - 1), 0),"
@@ -364,16 +391,27 @@ class DuplicateService:
             " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id"
             " WHERE (? IS NULL OR (CASE WHEN f.ext = 'set' THEN 'set'"
             " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
-            f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END) = ?)",
-            (kind, kind),
+            f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END) = ?)"
+            + _ext_clause("f.ext", exts),
+            (kind, kind, *(exts or ())),
         ).fetchone()
         return int(row[0]), int(row[1]), int(row[2])
 
-    def surplus(self, kind: str | None = None) -> tuple[list[tuple[int, int]], int]:
+    def surplus(
+        self,
+        kind: str | None = None,
+        exts: Collection[str] | None = None,
+        *,
+        same_name: bool = False,
+    ) -> tuple[list[tuple[int, int]], int]:
         """Toutes les copies en trop (2.3.0) : chaque membre d'un groupe sauf la référence
         gardée, pour un type de fichier ou tous. Les copies dont un outil présent a besoin
         (DLL, include, indicateur appelé…) sont **protégées** et comptées à part.
-        Retourne ``([(fichier, taille)], protégées)``."""
+        Retourne ``([(fichier, taille)], protégées)``.
+
+        2.7.6 : ``exts`` = seulement ces extensions (« dll », « ex4 »…) ; ``same_name`` = une
+        copie dont le **nom** diffère de celui du fichier gardé n'est jamais proposée (même si
+        son contenu est identique), pour ne rien perdre de ce que l'on croit différent."""
         rows = self._conn.execute(
             "SELECT m.file_id, g.size, EXISTS (SELECT 1 FROM tool_dependency d"
             " JOIN file_record u ON u.id = d.user_file_id WHERE d.used_file_id = m.file_id"
@@ -384,15 +422,44 @@ class DuplicateService:
             " FROM duplicate_member m JOIN duplicate_group g ON g.id = m.group_id"
             " LEFT JOIN file_record f ON f.id = g.reference_file_id"
             " LEFT JOIN file_analysis a ON a.file_id = g.reference_file_id"
+            " JOIN file_record mf ON mf.id = m.file_id"
             " WHERE g.reference_file_id IS NOT NULL AND m.file_id <> g.reference_file_id"
+            " AND (? = 0 OR mf.name = f.name)"
             " AND (? IS NULL OR (CASE WHEN f.ext = 'set' THEN 'set'"
             " WHEN a.detected_type IN ('ea', 'indicator', 'script') THEN a.detected_type"
             f" WHEN f.ext IN ({METATRADER_EXTS}) THEN 'metatrader' ELSE 'autre' END) = ?)"
-            " ORDER BY g.size * (g.member_count - 1) DESC, g.id, m.file_id",
-            (kind, kind),
+            + _ext_clause("f.ext", exts)
+            + " ORDER BY g.size * (g.member_count - 1) DESC, g.id, m.file_id",
+            (int(same_name), kind, kind, *(exts or ())),
         ).fetchall()
         free = [(int(r[0]), int(r[1])) for r in rows if not r[2]]
         return free, len(rows) - len(free)
+
+    def ext_counts(self) -> dict[str, int]:
+        """Nombre de groupes de doublons par extension du fichier gardé (2.7.6)."""
+        return {
+            str(ext or ""): int(n)
+            for ext, n in self._conn.execute(
+                "SELECT f.ext, count(*) FROM duplicate_group g"
+                " JOIN file_record f ON f.id = g.reference_file_id GROUP BY f.ext"
+            )
+        }
+
+    def renamed_copies(self, group_ids: Collection[int] | None = None) -> set[int]:
+        """Copies (hors fichier gardé) dont le nom diffère de celui du fichier gardé (2.7.6)."""
+        clause = f" AND g.id IN ({','.join('?' * len(group_ids))})" if group_ids is not None else ""
+        if group_ids is not None and not group_ids:
+            return set()
+        return {
+            int(r[0])
+            for r in self._conn.execute(
+                "SELECT m.file_id FROM duplicate_member m JOIN duplicate_group g"
+                " ON g.id = m.group_id JOIN file_record f ON f.id = g.reference_file_id"
+                " JOIN file_record mf ON mf.id = m.file_id"
+                " WHERE m.file_id <> g.reference_file_id AND mf.name <> f.name" + clause,
+                tuple(group_ids or ()),
+            )
+        }
 
     def members(self, group_id: int) -> list[MemberRow]:
         return [

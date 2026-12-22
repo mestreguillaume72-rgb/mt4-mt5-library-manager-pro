@@ -43,7 +43,14 @@ from mtlm.app.scan import ScanService
 from mtlm.app.sets import AssociationService
 from mtlm.app.sources import SourceService
 from mtlm.core.i18n import N_, list_sep, tr, tr_text
-from mtlm.ui.base import FlowLayout, fill_table, make_table, selected_value, selected_values
+from mtlm.ui.base import (
+    FlowLayout,
+    fill_table,
+    make_table,
+    selected_value,
+    selected_values,
+    visible_selected_rows,
+)
 from mtlm.ui.fx import CountLabel, EnergyBar, NeonLine
 from mtlm.ui.theme import glow
 from mtlm.ui.window import MainWindow, UiApp
@@ -105,7 +112,7 @@ class Page(QWidget):
         )
 
         def update() -> None:
-            count = len(table.selectionModel().selectedRows())
+            count = len(visible_selected_rows(table))
             counter.setText(tr("{count} sélectionné(s)", count=count))
 
         table.itemSelectionChanged.connect(update)
@@ -1364,6 +1371,9 @@ class ExplorerPage(Page):
             noun="fichier",
         )
         self.table.doubleClicked.connect(lambda _i: self.open_detail())
+        from mtlm.ui.extfilter import ExtFilter
+
+        self.layout_.addWidget(ExtFilter(self.table, 1))
         self.layout_.addWidget(self.table, 1)
         self.button_row(
             *self.select_buttons("fichiers", self.table),

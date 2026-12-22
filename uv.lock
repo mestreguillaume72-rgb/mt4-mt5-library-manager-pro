@@ -404,7 +404,7 @@ wheels = [
 
 [[package]]
 name = "mtlm"
-version = "2.7.5"
+version = "2.7.6"
 source = { editable = "." }
 dependencies = [
     { name = "pyside6-essentials" },

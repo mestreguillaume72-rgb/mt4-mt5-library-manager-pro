@@ -459,6 +459,7 @@ class AssociationService:
             )
         }
         kept_decisions = 0
+        evidence: list[tuple[object, ...]] = []
         wanted = {c.robot.file_id for c in ranked}
         for robot_id, (aid, decision) in existing.items():
             if robot_id not in wanted and decision == "none":
@@ -490,19 +491,21 @@ class AssociationService:
                 self._conn.execute(
                     "DELETE FROM association_evidence WHERE association_id = ?", (association_id,)
                 )
-            self._conn.executemany(
-                "INSERT INTO association_evidence(association_id, kind, weight, value, polarity,"
-                " detail_json) VALUES (?, ?, ?, ?, ?, ?)",
-                [
-                    (association_id, e.kind, e.weight, e.value, e.polarity, detail)
-                    for e, detail in zip(
-                        candidate.evidence,
-                        candidate.evidence_json
-                        or [evidence_detail_json(e) for e in candidate.evidence],
-                        strict=True,
-                    )
-                ],
+            evidence.extend(
+                (association_id, e.kind, e.weight, e.value, e.polarity, detail)
+                for e, detail in zip(
+                    candidate.evidence,
+                    candidate.evidence_json
+                    or [evidence_detail_json(e) for e in candidate.evidence],
+                    strict=True,
+                )
             )
+        # 2.7.6 : toutes les preuves du SET en une seule écriture groupée.
+        self._conn.executemany(
+            "INSERT INTO association_evidence(association_id, kind, weight, value, polarity,"
+            " detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+            evidence,
+        )
         return kept_decisions
 
     # ---- consultation et décisions -------------------------------------------------------

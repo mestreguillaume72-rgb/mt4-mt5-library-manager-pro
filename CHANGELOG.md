@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.6
+
+- Doublons : un doublon reste uniquement un fichier identique octet pour octet (même empreinte SHA-256) ; des noms qui se ressemblent (« GoldFX » / « GoldFX fix ») ne sont jamais comparés par leur nom.
+- Nouvelle case « Prudent » (cochée par défaut) : « Tout nettoyer » et « copies en trop des groupes choisis » ne mettent à la Corbeille que les copies au nom IDENTIQUE au fichier gardé ; une copie renommée reste en place. Nouvelle colonne « Nom » (même nom / nom différent) dans les fichiers du groupe.
+- « Dossiers en trop » : un dossier n'est proposé que si chacun de ses fichiers existe ailleurs avec le même contenu ET le même nom.
+- Nouveau filtre « Types de fichiers » (EX4, EX5, MQ4, MQ5, MQH, DLL, SET, TPL, CSV, JPG, PNG, ZIP, RAR, 7Z… et tous les types présents) dans Doublons, Archives (les deux onglets), Familles, Fichiers à risque et Explorateur : les autres types sont cachés et ne sont jamais pris par « Tout sélectionner », « Tout nettoyer » ni la Corbeille.
+- Analyse plus rapide : reconnaissance MetaTrader écrite par lots, preuves des associations groupées par SET, recherche des fonctions à risque en une passe (mesuré sur 50 000 fichiers : 23,9 s → 20,6 s).
+
 ## 2.7.5
 
 - Windows : la mise à la Corbeille d'un dossier entier (nouveauté 2.7.4) refusait tous les dossiers à cause des séparateurs « / » et « \\ » mélangés ; chemins désormais normalisés.

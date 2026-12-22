@@ -97,8 +97,11 @@ def _match(names: set[str]) -> list[Finding]:
     """Fonctions dangereuses citées (aussi au milieu d'un mot : dans un binaire, les noms
     se suivent parfois sans séparateur, ou portent un suffixe A/W)."""
     found: list[Finding] = []
+    # 2.7.6 : une seule recherche par fonction dans les noms réunis (séparés par un caractère
+    # qui ne figure dans aucun nom : jamais de correspondance à cheval sur deux noms).
+    joined = "\x00".join(names)
     for base, (level, why) in DANGEROUS_FUNCTIONS.items():
-        if any(base in name for name in names):
+        if base in joined:
             found.append(Finding(level, f"{base} : {tr(why)}"))
     return found
 

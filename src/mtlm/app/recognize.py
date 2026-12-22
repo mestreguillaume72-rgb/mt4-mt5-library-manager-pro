@@ -144,6 +144,10 @@ class RecognitionService:
         self._jobs = JobStore(conn, clock)
         self._in_batch = False
         self._pairs: dict[tuple[int, str], str] | None = None
+        # 2.7.6 : lignes de file_analysis écrites par lots (executemany) au lieu d'une
+        # requête par fichier ; horodatage calculé une fois par lot.
+        self._rows: list[tuple[object, ...]] = []
+        self._now: str | None = None
 
     @contextmanager
     def _tx(self) -> Iterator[None]:
@@ -161,8 +165,26 @@ class RecognitionService:
 
     def _commit_batch(self) -> None:
         if self._in_batch:
+            self._flush()
             self._conn.execute("COMMIT")
             self._in_batch = False
+            self._now = None
+
+    def _flush(self) -> None:
+        if not self._rows:
+            return
+        self._conn.executemany(
+            "INSERT INTO file_analysis(file_id, detected_type, platform, certainty,"
+            " basis_json, limits, engine_version, content_id, analyzed_at, warnings_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET"
+            " detected_type = excluded.detected_type, platform = excluded.platform,"
+            " certainty = excluded.certainty, basis_json = excluded.basis_json,"
+            " limits = excluded.limits, engine_version = excluded.engine_version,"
+            " content_id = excluded.content_id, analyzed_at = excluded.analyzed_at,"
+            " warnings_json = excluded.warnings_json",
+            self._rows,
+        )
+        self._rows = []
 
     def _pending(self, source_id: int | None) -> list[_File]:
         sql = (
@@ -218,6 +240,7 @@ class RecognitionService:
         try:
             self._process(files, ctl, summary, types, certainties, progress)
         except BaseException:
+            self._rows = []
             if self._in_batch:
                 self._conn.execute("ROLLBACK")
                 self._in_batch = False
@@ -454,6 +477,7 @@ class RecognitionService:
         binaires compilés) : coût linéaire, quel que soit le nombre de fichiers.
         """
         if self._pairs is None:
+            self._flush()  # les sources classées juste avant doivent être lisibles
             self._pairs = {}
             for root_id, rel_path, detected in self._conn.execute(
                 "SELECT f.root_id, f.rel_path, a.detected_type FROM file_record f"
@@ -468,17 +492,11 @@ class RecognitionService:
         return self._pairs.get((item.root_id, candidate.casefold()))
 
     def _save(self, item: _File, result: Classification, warnings: list[str]) -> None:
-        now = iso_utc(self._clock.now())
+        if self._now is None or not self._in_batch:
+            self._now = iso_utc(self._clock.now())
+        now = self._now
         with self._tx():
-            self._conn.execute(
-                "INSERT INTO file_analysis(file_id, detected_type, platform, certainty,"
-                " basis_json, limits, engine_version, content_id, analyzed_at, warnings_json)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET"
-                " detected_type = excluded.detected_type, platform = excluded.platform,"
-                " certainty = excluded.certainty, basis_json = excluded.basis_json,"
-                " limits = excluded.limits, engine_version = excluded.engine_version,"
-                " content_id = excluded.content_id, analyzed_at = excluded.analyzed_at,"
-                " warnings_json = excluded.warnings_json",
+            self._rows.append(
                 (
                     item.id,
                     result.detected_type,
@@ -492,6 +510,8 @@ class RecognitionService:
                     json.dumps(warnings, ensure_ascii=False),
                 ),
             )
+            if not self._in_batch:
+                self._flush()
             if item.ext in SOURCE_EXTS and item.content_id is not None:
                 meta = self._conn.execute(
                     "SELECT prop_description, prop_copyright FROM mql_source_meta"

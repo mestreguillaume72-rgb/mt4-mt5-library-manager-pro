@@ -46,8 +46,27 @@ def _parent(rel_dir: str) -> str:
 
 
 class RedundantFolderService:
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    """``same_name`` (2.7.6, par défaut) : un fichier ne compte comme « déjà ailleurs » que si
+    la copie conservée porte **exactement le même nom** (et le même contenu). « GoldFX fix »
+    identique octet pour octet à « GoldFX » ne rend donc pas son dossier « en trop »."""
+
+    def __init__(self, conn: sqlite3.Connection, *, same_name: bool = True) -> None:
         self._conn = conn
+        self._same_name = same_name
+        self._idents: dict[tuple[int, str], int] = {}
+        self._contents: dict[int, tuple[int, str]] = {}
+
+    def _ident(self, content_id: int, name: str) -> int:
+        """Identité d'un fichier : son contenu, et aussi son nom si ``same_name``."""
+        if not self._same_name:
+            self._contents.setdefault(content_id, (content_id, name))
+            return content_id
+        key = (content_id, name)
+        found = self._idents.get(key)
+        if found is None:
+            found = self._idents[key] = len(self._idents) + 1
+            self._contents[found] = key
+        return found
 
     def find(self, *, control: TaskControl | None = None) -> list[RedundantFolder]:
         roots = {
@@ -70,9 +89,10 @@ class RedundantFolderService:
             folder, _, name = str(rel_path).rpartition("/")
             if is_junk(name):
                 continue
-            rows.append((int(root_id), folder, content_id, int(size or 0), bool(usable)))
+            ident = self._ident(int(content_id), name) if usable else 0
+            rows.append((int(root_id), folder, ident, int(size or 0), bool(usable)))
             if usable:
-                total[int(content_id)] += 1
+                total[ident] += 1
         direct: dict[tuple[int, str], Counter[int]] = defaultdict(Counter)
         sizes: Counter[tuple[int, str]] = Counter()
         bad: set[tuple[int, str]] = set()
@@ -156,15 +176,24 @@ class RedundantFolderService:
             f" AND {under()} AND presence = 'present'",
             (root_id, *bounds(rel_dir + "/")),
         ):
-            if not is_junk(str(rel_path).rpartition("/")[2]):
-                found[int(content_id)] += 1
+            name = str(rel_path).rpartition("/")[2]
+            if not is_junk(name):
+                found[self._ident(int(content_id), name)] += 1
         return found
 
-    def _example(self, copy: FolderCopy, content_id: int) -> str:
+    def _example(self, copy: FolderCopy, ident: int) -> str:
+        content_id, name = self._contents.get(ident, (ident, ""))
         row = self._conn.execute(
             "SELECT s.path, f.rel_path FROM file_record f JOIN source_root s ON s.id = f.root_id"
             " WHERE f.content_id = ? AND f.presence = 'present' AND s.status = 'ok'"
+            " AND (? = '' OR f.name = ?)"
             f" AND NOT (f.root_id = ? AND {under('f.rel_path')}) LIMIT 1",
-            (content_id, copy.root_id, *bounds(copy.rel_dir + "/")),
+            (
+                content_id,
+                name if self._same_name else "",
+                name,
+                copy.root_id,
+                *bounds(copy.rel_dir + "/"),
+            ),
         ).fetchone()
         return os.path.join(str(row[0]), *str(row[1]).split("/")) if row else ""  # noqa: PTH118

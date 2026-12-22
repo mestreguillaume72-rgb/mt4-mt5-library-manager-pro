@@ -244,3 +244,57 @@ def test_archives_en_double_onglet(
     wait_idle(window, qtbot)
     assert sorted(p.name for p in lib.rglob("*.zip")) == ["Autre.zip", "Tout.zip"]
     assert page.dup_table.rowCount() == 0
+
+
+def test_filtre_types_de_fichiers_et_mode_prudent(
+    window: MainWindow, qtbot: object, dialogs: FakeDialogs, tmp_path: Path
+) -> None:
+    """2.7.6 : « Types de fichiers » cache les autres types (jamais pris par « Tout
+    sélectionner ») ; « Prudent » garde les copies au nom différent."""
+    from mtlm.ui.base import selected_values
+    from tests.integration.test_doublons_276 import build
+    from tests.integration.test_trash import FakeTrash
+
+    lib = tmp_path / "lib"
+    build(lib)
+    dialogs.directories.append(lib)
+    click(window, qtbot, "tableau.ajouter")
+    click(window, qtbot, "tableau.analyser")
+    wait_idle(window, qtbot)
+    window.app.ctx.trash = FakeTrash(tmp_path / "Corbeille")
+    window.navigate("doublons")
+    page: Any = window.pages["doublons"]
+    page.refresh()
+    wait_idle(window, qtbot)
+    assert page.groups.rowCount() == 2
+    assert page.group_exts.available() == ["ex4", "dll"]
+    page.group_exts.set_checked({"dll"})
+    wait_idle(window, qtbot)
+    assert page.groups.rowCount() == 1
+    click(window, qtbot, "doublons.tout_groupes")
+    assert len(selected_values(page.groups)) == 1
+    page.group_exts.set_checked(None)
+    wait_idle(window, qtbot)
+    assert page.same_name.isChecked()
+    dialogs.confirm_answer = True
+    click(window, qtbot, "doublons.nettoyer_tout")
+    wait_idle(window, qtbot)
+    assert (lib / "GoldFX fix" / "GoldFX fix.ex4").exists()  # nom différent : gardé
+    assert not (lib / "Copie" / "GoldFX.ex4").exists()
+    assert (lib / "GoldFX" / "GoldFX.ex4").exists()
+
+
+def test_filtre_cache_les_lignes_de_la_liste(qtbot: object) -> None:
+    from mtlm.ui.base import fill_table, make_table, selected_values
+    from mtlm.ui.extfilter import ExtFilter
+
+    table = make_table(["N°", "Fichier"], multi=True)
+    ext = ExtFilter(table, 1)
+    fill_table(table, [(1, "a/Robot.ex4"), (2, "b/Lib.DLL"), (3, "c/notes"), (4, "d/x.rar")])
+    assert ext.available() == ["ex4", "dll", "rar", ""]
+    ext.set_checked({"ex4", "rar"})
+    table.selectAll()
+    assert selected_values(table) == ["1", "4"]
+    assert table.isRowHidden(1) and table.isRowHidden(2)
+    ext.set_checked(None)
+    assert not any(table.isRowHidden(r) for r in range(4))

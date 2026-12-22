@@ -671,9 +671,11 @@ def update_count(table: QTableWidget) -> None:
         return
     noun = str(getattr(table, "count_noun", "élément"))
     total = table.rowCount()
-    text = f"{total:,} {tr(_plural(total, noun))}".replace(",", " ")
-    model = table.selectionModel()
-    chosen = len(model.selectedRows()) if model is not None else 0
+    hidden = int(getattr(table, "_mtlm_hidden", 0))
+    text = f"{total - hidden:,} {tr(_plural(total - hidden, noun))}".replace(",", " ")
+    if hidden:
+        text += tr(" (sur {v}, filtre des types de fichiers)", v=f"{total:,}".replace(",", " "))
+    chosen = len(visible_selected_rows(table))
     if chosen:
         text += f" — {chosen:,} {tr(_plural(chosen, 'sélectionné'))}".replace(",", " ")
     label.setText(text)
@@ -899,6 +901,9 @@ def finish_fill(table: QTableWidget) -> None:
 
 def _finish(table: QTableWidget, state: _FillState) -> None:
     """Fin du remplissage : sélection d'avant remise sur les mêmes éléments."""
+    ext_filter = getattr(table, "_mtlm_ext_filter", None)
+    if ext_filter is not None:
+        ext_filter.apply()  # 2.7.6 : filtre des types de fichiers
     model = table.selectionModel()
     if model is not None and model.selectedRows():
         update_count(table)  # choisi pendant le remplissage : on n'y touche pas
@@ -930,19 +935,30 @@ def _ready(table: QTableWidget, rows: Sequence[QModelIndex]) -> None:
         finish_fill(table)
 
 
+def visible_selected_rows(table: QTableWidget) -> list[int]:
+    """Lignes sélectionnées **et visibles** (2.7.6) : une ligne cachée par le filtre des types
+    de fichiers n'est jamais prise, même après « Tout sélectionner »."""
+    model = table.selectionModel()
+    if model is None:
+        return []
+    return sorted(
+        {index.row() for index in model.selectedRows() if not table.isRowHidden(index.row())}
+    )
+
+
 def selected_value(table: QTableWidget, column: int = 0) -> str | None:
     _ready(table, table.selectionModel().selectedRows())
-    rows = table.selectionModel().selectedRows()
+    rows = visible_selected_rows(table)
     if not rows:
         return None
-    item = table.item(rows[0].row(), column)
+    item = table.item(rows[0], column)
     return item.text() if item is not None else None
 
 
 def selected_values(table: QTableWidget, column: int = 0) -> list[str]:
     """Valeurs de la colonne pour toutes les lignes sélectionnées, dans l'ordre affiché."""
     _ready(table, table.selectionModel().selectedRows())
-    rows = sorted({index.row() for index in table.selectionModel().selectedRows()})
+    rows = visible_selected_rows(table)
     values = []
     for row in rows:
         item = table.item(row, column)

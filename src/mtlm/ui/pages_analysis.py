@@ -51,6 +51,7 @@ from mtlm.ui.base import (
     selected_value,
     selected_values,
 )
+from mtlm.ui.extfilter import ExtFilter
 from mtlm.ui.pages_main import Page, incomplete_text, two_columns, with_count
 from mtlm.ui.window import UiApp
 
@@ -724,6 +725,11 @@ class FamiliesPage(Page):
         )
         self.layout_.addWidget(self.families, 2)
         self.layout_.addWidget(self.reasons, 1)
+        exts = QHBoxLayout()
+        exts.addWidget(ExtFilter(self.members, 4))
+        exts.addWidget(ExtFilter(self.linked, 6))
+        exts.addStretch(1)
+        self.layout_.addLayout(exts)
         tabs = QTabWidget()
         tabs.addTab(with_count(self.members), tr("Fichiers de la famille"))
         tabs.addTab(with_count(self.linked), tr("Fichiers liés (images, sons, modèles, DLL…)"))
@@ -1050,7 +1056,30 @@ class DuplicatesPage(Page):
         ):
             self.group_kind.addItem(label, value)
         self.group_kind.currentIndexChanged.connect(lambda _i: self.refresh())
-        exact_layout.addWidget(self.group_kind)
+        filters = QHBoxLayout()
+        filters.addWidget(self.group_kind)
+        exact_layout.addLayout(filters)
+        # 2.7.6 : par type de fichier (DLL, EX4, MQ4, TPL, SET, JPG, CSV, RAR…) et prudence
+        # sur les noms : une copie au nom différent (« GoldFX fix » à côté de « GoldFX ») n'est
+        # jamais mise à la Corbeille par les actions groupées, même au contenu identique.
+        self.same_name = QCheckBox(
+            tr(
+                "Prudent : ne mettre à la Corbeille que les copies au nom IDENTIQUE au fichier "
+                "gardé (une copie renommée, ex. « GoldFX fix » à côté de « GoldFX », reste "
+                "en place)"
+            )
+        )
+        self.same_name.setChecked(True)
+        self.same_name.setToolTip(
+            tr(
+                "Un doublon est toujours un fichier identique octet pour octet (même empreinte "
+                "SHA-256). Coché : en plus, seules les copies portant exactement le même nom "
+                "partent à la Corbeille avec « Tout nettoyer » et « copies en trop des groupes "
+                "choisis »."
+            )
+        )
+        self.same_name.toggled.connect(lambda _c: self.load_members())
+        exact_layout.addWidget(self.same_name)
         # 2.3.0 : le bilan et le grand nettoyage, au même endroit.
         self.summary = QLabel()
         self.summary.setObjectName("cardHint")
@@ -1094,9 +1123,12 @@ class DuplicatesPage(Page):
             noun="groupe",
         )
         self.groups.itemSelectionChanged.connect(self.load_members)
+        self.group_exts = ExtFilter(self.groups, 1, self.refresh)
+        filters.addWidget(self.group_exts)
+        filters.addStretch(1)
         self.members = make_table(
-            [tr("Fichier"), tr("Rôle"), tr("Chemin"), tr("Groupe")],
-            badge_columns=(1,),
+            [tr("Fichier"), tr("Rôle"), tr("Chemin"), tr("Groupe"), tr("Nom")],
+            badge_columns=(1, 4),
             multi=True,
             noun="fichier",
         )
@@ -1720,7 +1752,10 @@ class DuplicatesPage(Page):
             )
             return
         kind = self.group_kind.currentData()
-        surplus, protected = self._service().surplus(kind)
+        exts = self.group_exts.chosen()
+        careful = self.same_name.isChecked()
+        surplus, protected = self._service().surplus(kind, exts, same_name=careful)
+        renamed = len(self._service().surplus(kind, exts)[0]) - len(surplus) if careful else 0
         if not surplus:
             self.app.dialogs.info(
                 self.win, tr("Corbeille"), tr("Aucune copie en trop pour ce choix.")
@@ -1738,7 +1773,7 @@ class DuplicatesPage(Page):
                 "(comparaison octet par octet). Tout reste récupérable (« Remettre en place », "
                 "écran Quarantaine). Vous pouvez annuler pendant l'opération (écran "
                 "Analyse).{protected}\n\nContinuer ?",
-                what=self.group_kind.currentText(),
+                what=self.group_kind.currentText() + " · " + self.group_exts.text().rstrip(" ▾"),
                 v=len(surplus),
                 size=human_size(total),
                 protected=tr(
@@ -1748,6 +1783,15 @@ class DuplicatesPage(Page):
                 )
                 if protected
                 else "",
+            )
+            + (
+                tr(
+                    "\n\n{v} copie(s) identique(s) mais au nom différent restent en place "
+                    "(case « Prudent » cochée).",
+                    v=renamed,
+                )
+                if renamed
+                else ""
             ),
         ):
             self.app.status(tr("Rien n'a été mis à la Corbeille."))
@@ -1807,6 +1851,19 @@ class DuplicatesPage(Page):
             return
         deletion = self._deletion()
         surplus = [f for group in groups for f in deletion.surplus_of_group(group)]
+        kept = self._service().renamed_copies(groups) if self.same_name.isChecked() else set()
+        surplus = [f for f in surplus if f not in kept]
+        if not surplus:
+            self.app.dialogs.info(
+                self.win,
+                tr("Corbeille"),
+                tr(
+                    "Aucune copie à mettre à la Corbeille : les {v} copie(s) de ces groupes "
+                    "ont un nom différent du fichier gardé (case « Prudent » cochée).",
+                    v=len(kept),
+                ),
+            )
+            return
         self.trash_with_confirmation(
             surplus,
             "doublons",
@@ -1815,6 +1872,14 @@ class DuplicatesPage(Page):
                 "leurs {v2} copie(s) identique(s) partent à la Corbeille.",
                 v=len(groups),
                 v2=len(surplus),
+            )
+            + (
+                tr(
+                    " {v} copie(s) au nom différent restent en place (case « Prudent »).",
+                    v=len(kept),
+                )
+                if kept
+                else ""
             ),
             allow_unique=False,
         )
@@ -1845,19 +1910,21 @@ class DuplicatesPage(Page):
     def refresh(self) -> None:
         """2.6.0 : totaux, groupes et similarités lus en arrière-plan."""
         kind = self.group_kind.currentData()
+        exts = self.group_exts.chosen()
         similar_kind = self.kind.currentData()
         ctx = self.app.ctx
 
-        def compute(conn: Any) -> tuple[Any, Any, Any, bool]:
+        def compute(conn: Any) -> tuple[Any, Any, Any, bool, dict[str, int]]:
             service = DuplicateService(conn, ctx.clock, ctx.journal)
             computed = conn.execute(
                 "SELECT 1 FROM job WHERE kind = 'duplicates' AND state = 'completed' LIMIT 1"
             ).fetchone()
             return (
-                service.totals(kind),
-                service.groups(limit=5000, kind=kind),
+                service.totals(kind, exts),
+                service.groups(limit=5000, kind=kind, exts=exts),
                 service.similar(similar_kind, limit=5000),
                 computed is not None,
+                service.ext_counts(),
             )
 
         self.groups.count_label.setText(tr("Chargement…"))  # type: ignore[attr-defined]
@@ -1879,8 +1946,9 @@ class DuplicatesPage(Page):
 
         self.app.run_task(tr("Doublons"), work, done)
 
-    def _show(self, found: tuple[Any, Any, Any, bool]) -> None:
-        (count, extra, wasted), groups, similar, computed = found
+    def _show(self, found: tuple[Any, Any, Any, bool, dict[str, int]]) -> None:
+        (count, extra, wasted), groups, similar, computed, ext_counts = found
+        self.group_exts.set_counts(ext_counts)
         if not computed:
             self.summary.setText(
                 incomplete_text()
@@ -1935,25 +2003,38 @@ class DuplicatesPage(Page):
     def load_members(self) -> None:
         groups = self._groups_selected()
         service = self._service()
-        fill_table(
-            self.members,
-            [
-                (
-                    m.file_id,
-                    tr("RÉFÉRENCE (conservée)")
-                    if m.is_reference
-                    else (
-                        tr("admissible à la quarantaine")
-                        if m.admissible
-                        else tr("non admissible : {reason}", reason=m.reason)
-                    ),
-                    m.rel_path,
-                    group,
+        rows = []
+        for group in groups[:500]:
+            members = service.members(group)
+            kept_name = next((m.rel_path.rpartition("/")[2] for m in members if m.is_reference), "")
+            for m in members:
+                same = m.rel_path.rpartition("/")[2] == kept_name
+                rows.append(
+                    (
+                        m.file_id,
+                        tr("RÉFÉRENCE (conservée)")
+                        if m.is_reference
+                        else (
+                            tr("admissible à la quarantaine")
+                            if m.admissible
+                            else tr("non admissible : {reason}", reason=m.reason)
+                        ),
+                        m.rel_path,
+                        group,
+                        tr("—")
+                        if m.is_reference
+                        else (
+                            tr("même nom")
+                            if same
+                            else (
+                                tr("nom différent : gardé (Prudent)")
+                                if self.same_name.isChecked()
+                                else tr("nom différent")
+                            )
+                        ),
+                    )
                 )
-                for group in groups[:500]
-                for m in service.members(group)
-            ],
-        )
+        fill_table(self.members, rows)
 
     def set_reference(self) -> None:
         member = selected_value(self.members)
@@ -2029,8 +2110,6 @@ class ArchivesPage(Page):
         self.protected_count = QLabel("")
         self.protected_count.setObjectName("cardHint")
         filters.addWidget(self.archive_filter)
-        filters.addWidget(self.protected_count)
-        filters.addStretch(1)
         main_layout.addLayout(filters)
         self.archives = make_table(
             ["N°", tr("Archive"), tr("Format"), tr("Fichiers"), tr("Contient"), "SET", tr("État")],
@@ -2038,6 +2117,9 @@ class ArchivesPage(Page):
             multi=True,
             noun="archive",
         )
+        filters.addWidget(ExtFilter(self.archives, 1))
+        filters.addWidget(self.protected_count)
+        filters.addStretch(1)
         self.archives.itemSelectionChanged.connect(self.load_entries)
         main_layout.addWidget(self.archives, 2)
         main_layout.addLayout(self._row(*self.select_buttons("archives", self.archives)))
@@ -2278,6 +2360,7 @@ class ArchivesPage(Page):
             multi=True,
             noun="archive",
         )
+        top.insertWidget(1, ExtFilter(self.dup_table, 2))
         layout.addWidget(self.dup_table, 1)
         layout.addLayout(
             self._row(
@@ -2427,6 +2510,7 @@ class RiskPage(Page):
             multi=True,
             noun="fichier",
         )
+        self.layout_.addWidget(ExtFilter(self.findings, 2))
         self.layout_.addWidget(self.findings, 1)
         self.summary = QLabel(tr("Cliquez sur « Rechercher les fichiers à risque »."))
         self.summary.setObjectName("cardHint")
